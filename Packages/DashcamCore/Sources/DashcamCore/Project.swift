@@ -1,0 +1,253 @@
+import Foundation
+
+/// All edit positions are whole frames at the output rate, so no edit can land between frames.
+public enum Frames {
+    public static let perSecond = 30
+
+    /// Rounds down, tolerating durations stored as rounded decimals.
+    public static func count(seconds: Double) -> Int {
+        Int((seconds * Double(perSecond) + 0.01).rounded(.down))
+    }
+
+    public static func seconds(_ frames: Int) -> Double {
+        Double(frames) / Double(perSecond)
+    }
+}
+
+/// A clip whose media has been inspected.
+public struct Clip: Codable, Hashable, Sendable {
+    public let location: ClipLocation
+    public let frameCount: Int
+    public let hasAudio: Bool
+
+    public init(location: ClipLocation, frameCount: Int, hasAudio: Bool) {
+        self.location = location
+        self.frameCount = frameCount
+        self.hasAudio = hasAudio
+    }
+}
+
+/// Imported footage from one starting moment, with at least one camera present.
+public struct Moment: Codable, Hashable, Sendable {
+    public let start: Date
+    public let utcOffset: Int
+    public let clips: [Camera: Clip]
+
+    public init(start: Date, utcOffset: Int, clips: [Camera: Clip]) {
+        self.start = start
+        self.utcOffset = utcOffset
+        self.clips = clips
+    }
+
+    public var frameCount: Int { clips.values.map(\.frameCount).max() ?? 0 }
+}
+
+/// Position and size of the mini view, as fractions of the frame.
+public struct MiniFrame: Codable, Hashable, Sendable {
+    public private(set) var x: Double
+    public private(set) var y: Double
+    /// Width as a fraction of the frame. Height uses the same fraction because both are 16:9.
+    public private(set) var scale: Double
+
+    public static let margin = 0.0125
+    public static let scaleRange = 0.15...0.5
+    public static let standard = MiniFrame(x: 1, y: 1, scale: 0.29)
+
+    /// Values are clamped so the mini view always stays inside the frame.
+    public init(x: Double, y: Double, scale: Double) {
+        let scale = min(max(scale, Self.scaleRange.lowerBound), Self.scaleRange.upperBound)
+        let limit = 1 - scale - Self.margin
+        self.scale = scale
+        self.x = min(max(x, Self.margin), limit)
+        self.y = min(max(y, Self.margin), limit)
+    }
+
+    /// Jumps to a corner when released close to one.
+    public func snappedToCorner(within distance: Double = 0.04) -> MiniFrame {
+        let limit = 1 - scale - Self.margin
+        func snap(_ value: Double) -> Double {
+            if value - Self.margin < distance { return Self.margin }
+            if limit - value < distance { return limit }
+            return value
+        }
+        let snapped = MiniFrame(x: snap(x), y: snap(y), scale: scale)
+        let isCorner = [Self.margin, limit].contains(snapped.x) && [Self.margin, limit].contains(snapped.y)
+        return isCorner ? snapped : self
+    }
+}
+
+public enum AudioChoice: String, Codable, CaseIterable, Sendable {
+    case cameraA, cameraB, muted
+
+    public var camera: Camera? {
+        switch self {
+        case .cameraA: .a
+        case .cameraB: .b
+        case .muted: nil
+        }
+    }
+}
+
+/// How a segment looks and sounds.
+public struct SegmentSettings: Codable, Hashable, Sendable {
+    public var fullscreen: Camera = .a
+    public var showsMini = false
+    public var mini: MiniFrame = .standard
+    public var audio: AudioChoice = .cameraA
+    /// Hidden segments stay on the timeline but are left out of the video.
+    public var isHidden = false
+
+    public init(fullscreen: Camera = .a, showsMini: Bool = false) {
+        self.fullscreen = fullscreen
+        self.showsMini = showsMini
+    }
+}
+
+/// One use of a range of footage. Two segments can use the same range with different settings.
+public struct Segment: Codable, Hashable, Identifiable, Sendable {
+    public internal(set) var id: UUID
+    /// The first frame, counted along all imported footage laid end to end.
+    public internal(set) var sourceStart: Int
+    public internal(set) var frameCount: Int
+    public var settings: SegmentSettings
+
+    public init(id: UUID = UUID(), sourceStart: Int, frameCount: Int, settings: SegmentSettings = .init()) {
+        self.id = id
+        self.sourceStart = sourceStart
+        self.frameCount = frameCount
+        self.settings = settings
+    }
+}
+
+public struct Project: Codable, Hashable, Sendable {
+    public private(set) var roots: [FootageRoot] = []
+    /// Append-only, so segments' source positions stay valid when footage is added.
+    public private(set) var moments: [Moment] = []
+    public private(set) var segments: [Segment] = []
+
+    public init() {}
+
+    public var isEmpty: Bool { segments.isEmpty }
+    public var frameCount: Int { segments.reduce(0) { $0 + $1.frameCount } }
+    public var visibleFrameCount: Int { segments.reduce(0) { $0 + ($1.settings.isHidden ? 0 : $1.frameCount) } }
+
+    // MARK: Footage
+
+    /// Adds footage, with one new segment per unbroken drive, placed in recording order.
+    public mutating func add(_ newMoments: [Moment], roots newRoots: [FootageRoot]) {
+        let known = Set(moments.map(\.start))
+        let added = newMoments.filter { $0.frameCount > 0 && !known.contains($0.start) }.sorted { $0.start < $1.start }
+        guard !added.isEmpty else { return }
+        let usedRoots = Set(added.flatMap { $0.clips.values.map(\.location.rootID) })
+        roots += newRoots.filter { root in usedRoots.contains(root.id) && !roots.contains { $0.id == root.id } }
+
+        var position = moments.reduce(0) { $0 + $1.frameCount }
+        var previousEnd: Date?
+        var fresh: [Segment] = []
+        for moment in added {
+            if let previousEnd, moment.start.timeIntervalSince(previousEnd) <= FootageLibrary.driveGapTolerance {
+                fresh[fresh.count - 1].frameCount += moment.frameCount
+            } else {
+                fresh.append(Segment(sourceStart: position, frameCount: moment.frameCount))
+            }
+            position += moment.frameCount
+            previousEnd = moment.start.addingTimeInterval(Frames.seconds(moment.frameCount))
+        }
+        moments += added
+
+        for segment in fresh {
+            guard let date = captureDate(sourceFrame: segment.sourceStart) else { continue }
+            let index = segments.firstIndex { existing in
+                captureDate(sourceFrame: existing.sourceStart).map { $0 > date } ?? false
+            }
+            segments.insert(segment, at: index ?? segments.endIndex)
+        }
+    }
+
+    /// Points a root at the same footage after it has been found again.
+    public mutating func replaceBookmark(rootID: UUID, with bookmark: Data) {
+        guard let index = roots.firstIndex(where: { $0.id == rootID }) else { return }
+        roots[index] = FootageRoot(id: rootID, name: roots[index].name, bookmark: bookmark)
+    }
+
+    /// The moment containing a source frame, and the offset into it.
+    public func moment(atSourceFrame frame: Int) -> (index: Int, offset: Int)? {
+        guard frame >= 0 else { return nil }
+        var start = 0
+        for (index, moment) in moments.enumerated() {
+            if frame < start + moment.frameCount { return (index, frame - start) }
+            start += moment.frameCount
+        }
+        return nil
+    }
+
+    private func captureDate(sourceFrame: Int) -> Date? {
+        moment(atSourceFrame: sourceFrame).map {
+            moments[$0.index].start.addingTimeInterval(Frames.seconds($0.offset))
+        }
+    }
+
+    // MARK: Editing
+
+    public func start(ofSegmentAt index: Int) -> Int {
+        segments[..<index].reduce(0) { $0 + $1.frameCount }
+    }
+
+    /// The segment under a timeline frame. The very end belongs to the last segment.
+    public func segmentIndex(at frame: Int) -> Int? {
+        var start = 0
+        for (index, segment) in segments.enumerated() {
+            if frame < start + segment.frameCount { return index }
+            start += segment.frameCount
+        }
+        return segments.indices.last
+    }
+
+    public func canSplit(at frame: Int) -> Bool {
+        guard let index = segmentIndex(at: frame) else { return false }
+        let offset = frame - start(ofSegmentAt: index)
+        return offset > 0 && offset < segments[index].frameCount
+    }
+
+    /// Returns the ID of the part after the split.
+    @discardableResult
+    public mutating func split(at frame: Int) -> UUID? {
+        guard canSplit(at: frame), let index = segmentIndex(at: frame) else { return nil }
+        let offset = frame - start(ofSegmentAt: index)
+        var second = segments[index]
+        second.id = UUID()
+        second.sourceStart += offset
+        second.frameCount -= offset
+        segments[index].frameCount = offset
+        segments.insert(second, at: index + 1)
+        return second.id
+    }
+
+    /// Repeats a segment's footage right after it. The copy's settings are independent from then on.
+    @discardableResult
+    public mutating func duplicate(_ id: UUID) -> UUID? {
+        guard let index = segments.firstIndex(where: { $0.id == id }) else { return nil }
+        var copy = segments[index]
+        copy.id = UUID()
+        segments.insert(copy, at: index + 1)
+        return copy.id
+    }
+
+    public mutating func remove(_ id: UUID) {
+        segments.removeAll { $0.id == id }
+    }
+
+    public mutating func update(_ id: UUID, _ change: (inout SegmentSettings) -> Void) {
+        guard let index = segments.firstIndex(where: { $0.id == id }) else { return }
+        change(&segments[index].settings)
+    }
+
+    /// The time on the camera's clock at a timeline frame, as a UTC-based date to format with GMT.
+    public func cameraClock(at frame: Int) -> Date? {
+        guard let index = segmentIndex(at: frame) else { return nil }
+        let offset = min(frame - start(ofSegmentAt: index), segments[index].frameCount - 1)
+        guard let place = moment(atSourceFrame: segments[index].sourceStart + offset) else { return nil }
+        let moment = moments[place.index]
+        return moment.start.addingTimeInterval(Double(moment.utcOffset) + Frames.seconds(place.offset))
+    }
+}

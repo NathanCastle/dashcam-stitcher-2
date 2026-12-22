@@ -1,0 +1,23 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Dashcam Stitcher",
+            "type": "lldb-dap",
+            "request": "launch",
+            "program": "${workspaceFolder}/.build/xcode/Build/Products/Debug/DashcamStitcher.app/Contents/MacOS/DashcamStitcher",
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "Build app"
+        },
+        {
+            // Runs without the sandbox so it can open example_footage directly, skipping the file picker.
+            "name": "Dashcam Stitcher (example footage)",
+            "type": "lldb-dap",
+            "request": "launch",
+            "program": "${workspaceFolder}/.build/xcode-unsandboxed/Build/Products/Debug/DashcamStitcher.app/Contents/MacOS/DashcamStitcher",
+            "args": ["-openFootage", "${workspaceFolder}/example_footage"],
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "Build app (no sandbox)"
+        }
+    ]
+}
