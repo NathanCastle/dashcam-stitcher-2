@@ -15,4 +15,5 @@ app="$destination/Dashcam Stitcher.app"
 mkdir -p "$destination"
 rm -rf "$app"
 ditto "$build/Build/Products/Release/DashcamStitcher.app" "$app"
+touch "$app" # Makes macOS refresh the icon.
 echo "Installed $app"

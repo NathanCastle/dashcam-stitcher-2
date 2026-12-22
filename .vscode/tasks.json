@@ -22,7 +22,9 @@
             "args": [
                 "-quiet", "-project", "DashcamStitcher.xcodeproj", "-scheme", "DashcamStitcher",
                 "-configuration", "Debug", "-destination", "platform=macOS,arch=arm64",
-                "-derivedDataPath", ".build/xcode-unsandboxed", "ENABLE_APP_SANDBOX=NO", "build"
+                "-derivedDataPath", ".build/xcode-unsandboxed", "ENABLE_APP_SANDBOX=NO",
+                // A separate ID, so macOS never confuses this copy with the real app.
+                "PRODUCT_BUNDLE_IDENTIFIER=com.nathancastle.DashcamStitcher.dev", "build"
             ],
             "options": { "cwd": "${workspaceFolder}" },
             "group": "build",
