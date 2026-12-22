@@ -135,3 +135,36 @@ private func project(_ moments: Moment...) -> Project {
     let data = try JSONEncoder().encode(project)
     #expect(try JSONDecoder().decode(Project.self, from: data) == project)
 }
+
+@Test func newFootageStartsWithACameraItHas() {
+    let clip = Clip(location: ClipLocation(rootID: root.id, path: "x"), frameCount: 900, hasAudio: true)
+    let project = project(Moment(start: epoch, utcOffset: 0, clips: [.rear: clip, .front: clip]))
+    #expect(project.cameras == [.front, .rear])
+    #expect(project.segments[0].settings.fullscreen == .front)
+    #expect(project.segments[0].settings.audio == .camera(.front))
+}
+
+@Test func thirdCameraCanBeTheMiniView() {
+    let clip = { (frames: Int) in
+        Clip(location: ClipLocation(rootID: root.id, path: "x"), frameCount: frames, hasAudio: false)
+    }
+    var project = project(
+        Moment(start: epoch, utcOffset: 0, clips: [.front: clip(900), .rear: clip(900), .interior: clip(600)]))
+    project.update(project.segments[0].id) { $0.showsMini = true }
+    #expect(RenderPlan(project: project).slices.map(\.miniCamera) == [.rear, .rear])
+    project.update(project.segments[0].id) { $0.miniCamera = .interior }
+    #expect(RenderPlan(project: project).slices.map(\.miniCamera) == [.interior, nil])
+    project.update(project.segments[0].id) { $0.fullscreen = .interior }
+    #expect(RenderPlan(project: project).slices.map(\.fullscreen) == [.interior, .front])
+}
+
+/// An edit saved before there were more than two cameras.
+@Test func olderEditsStillOpen() throws {
+    let saved = """
+        {"fullscreen":"B","showsMini":true,"mini":{"x":0.7,"y":0.7,"scale":0.29},"audio":"cameraB","isHidden":false}
+        """
+    let settings = try JSONDecoder().decode(SegmentSettings.self, from: Data(saved.utf8))
+    #expect(settings.fullscreen == .b)
+    #expect(settings.audio == .camera(.b))
+    #expect(settings.miniCamera(from: [.a, .b]) == .a)
+}

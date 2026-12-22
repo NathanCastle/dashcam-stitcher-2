@@ -76,30 +76,63 @@ public struct MiniFrame: Codable, Hashable, Sendable {
     }
 }
 
-public enum AudioChoice: String, Codable, CaseIterable, Sendable {
-    case cameraA, cameraB, muted
+public enum AudioChoice: Codable, Hashable, Sendable {
+    case camera(Camera)
+    case muted
 
     public var camera: Camera? {
-        switch self {
-        case .cameraA: .a
-        case .cameraB: .b
-        case .muted: nil
+        if case .camera(let camera) = self { camera } else { nil }
+    }
+
+    // Saved as "cameraA", "cameraFront" or "muted".
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let text = try container.decode(String.self)
+        if text == "muted" {
+            self = .muted
+        } else if text.hasPrefix("camera"), let camera = Camera(rawValue: String(text.dropFirst(6))) {
+            self = .camera(camera)
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown sound choice \(text)")
         }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(camera.map { "camera\($0.rawValue)" } ?? "muted")
     }
 }
 
 /// How a segment looks and sounds.
 public struct SegmentSettings: Codable, Hashable, Sendable {
-    public var fullscreen: Camera = .a
+    public var fullscreen: Camera
     public var showsMini = false
+    /// The camera in the mini view. Nil means the first one that isn't fullscreen.
+    public var miniCamera: Camera?
     public var mini: MiniFrame = .standard
-    public var audio: AudioChoice = .cameraA
+    public var audio: AudioChoice
     /// Hidden segments stay on the timeline but are left out of the video.
     public var isHidden = false
 
+    /// Starts with one camera's picture and sound.
     public init(fullscreen: Camera = .a, showsMini: Bool = false) {
         self.fullscreen = fullscreen
         self.showsMini = showsMini
+        audio = .camera(fullscreen)
+    }
+
+    /// The camera for the mini view, out of those the edit uses. Ignores whether it's showing.
+    public func miniCamera(from cameras: [Camera]) -> Camera? {
+        if let miniCamera, miniCamera != fullscreen, cameras.contains(miniCamera) { return miniCamera }
+        return cameras.first { $0 != fullscreen }
+    }
+
+    /// Which cameras are in the picture where only some have footage. Another camera fills in for a missing one.
+    public func picture(available: Set<Camera>, cameras: [Camera]) -> (fullscreen: Camera, mini: Camera?)? {
+        guard let main = available.contains(fullscreen) ? fullscreen : available.min() else { return nil }
+        guard showsMini, let mini = miniCamera(from: cameras), mini != main, available.contains(mini)
+        else { return (main, nil) }
+        return (main, mini)
     }
 }
 
@@ -128,6 +161,8 @@ public struct Project: Codable, Hashable, Sendable {
     public init() {}
 
     public var isEmpty: Bool { segments.isEmpty }
+    /// Every camera with footage, in display order.
+    public var cameras: [Camera] { Set(moments.flatMap(\.clips.keys)).sorted() }
     public var frameCount: Int { segments.reduce(0) { $0 + $1.frameCount } }
     public var visibleFrameCount: Int { segments.reduce(0) { $0 + ($1.settings.isHidden ? 0 : $1.frameCount) } }
 
@@ -144,16 +179,22 @@ public struct Project: Codable, Hashable, Sendable {
         var position = moments.reduce(0) { $0 + $1.frameCount }
         var previousEnd: Date?
         var fresh: [Segment] = []
+        var driveCameras: [Set<Camera>] = []
         for moment in added {
             if let previousEnd, moment.start.timeIntervalSince(previousEnd) <= FootageLibrary.driveGapTolerance {
                 fresh[fresh.count - 1].frameCount += moment.frameCount
             } else {
                 fresh.append(Segment(sourceStart: position, frameCount: moment.frameCount))
+                driveCameras.append([])
             }
+            driveCameras[fresh.count - 1].formUnion(moment.clips.keys)
             position += moment.frameCount
             previousEnd = moment.start.addingTimeInterval(Frames.seconds(moment.frameCount))
         }
         moments += added
+        for (index, cameras) in driveCameras.enumerated() {
+            if let first = cameras.min() { fresh[index].settings = SegmentSettings(fullscreen: first) }
+        }
 
         for segment in fresh {
             guard let date = captureDate(sourceFrame: segment.sourceStart) else { continue }

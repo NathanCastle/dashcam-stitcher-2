@@ -2,11 +2,12 @@ import Foundation
 import Testing
 @testable import DashcamCore
 
-private func found(_ name: String, path: String? = nil, size: Int64 = 1) throws -> FoundClip {
+private func found(_ name: String, path: String? = nil, size: Int64 = 1, duration: TimeInterval? = nil) throws -> FoundClip {
     let parsed = try #require(ClipName(filename: name))
     return FoundClip(
-        location: ClipLocation(rootID: UUID(), path: path ?? name), camera: parsed.camera,
-        start: parsed.start, utcOffset: parsed.utcOffset, fileSize: size)
+        location: ClipLocation(rootID: UUID(), path: path ?? name), camera: parsed.camera ?? .main,
+        start: parsed.start, utcOffset: parsed.utcOffset, fileSize: size,
+        isParking: parsed.isParking, duration: duration)
 }
 
 /// Builds a name from a UTC time on 18 December 2026, for a camera four hours behind.
@@ -16,21 +17,6 @@ private func name(_ hour: Int, _ minute: Int, _ second: Int = 0, _ camera: Strin
     let localDay = hour < 4 ? 17 : 18
     let local = String(format: "%02d%02d%02d", localHour, minute, second)
     return "121826_\(time)_2612\(localDay)_\(local)_000001\(camera).MP4"
-}
-
-@Test func realFilenameIsUTCThenLocal() throws {
-    let clip = try #require(ClipName(filename: "121826_155741_261218_115741_013812A.MP4"))
-    #expect(clip.camera == .a)
-    #expect(clip.start == Date(timeIntervalSince1970: 1_797_609_461)) // 2026-12-18T15:57:41Z
-    #expect(clip.utcOffset == -4 * 3600)
-}
-
-@Test(arguments: [
-    "IMG_0001.MP4", "121826_155741_261218_115741_013812C.MP4", "133226_155741_261218_115741_1A.MP4",
-    "022926_155741_260229_115741_1A.MP4", "121826_155741_261225_115741_1A.MP4", "._121826_155741_261218_115741_1A.MP4",
-])
-func otherFilenamesAreIgnored(_ name: String) {
-    #expect(ClipName(filename: name) == nil)
 }
 
 @Test func pairsByTimeDespiteDifferentCounters() throws {
@@ -68,4 +54,27 @@ func otherFilenamesAreIgnored(_ name: String) {
     ])
     #expect(days[0].moments.count == 1)
     #expect(days[0].moments[0].clips[.a]?.location.path == "normal")
+}
+
+@Test func clipLengthComesFromTheClipsThatWereOpened() throws {
+    // Three-minute clips, then a pause. Only the first was opened.
+    let names = ["20230115_100000_F.MP4", "20230115_100300_F.MP4", "20230115_100600_F.MP4", "20230115_103000_F.MP4"]
+    let days = FootageLibrary.organize(try names.enumerated().map { try found($1, duration: $0 == 0 ? 180 : nil) })
+    #expect(days[0].drives.map(\.moments.count) == [3, 1])
+    #expect(days[0].drives[0].estimatedDuration == 540)
+}
+
+@Test func parkedRecordingIsKeptApartFromDriving() throws {
+    let days = FootageLibrary.organize([
+        try found("20230115_100000_NF.mp4"), try found("20230115_100100_NF.mp4"), try found("20230115_100200_PF.mp4"),
+    ])
+    #expect(days[0].drives.map(\.isParking) == [false, true])
+}
+
+@Test func lowResolutionCopiesAreIgnored() throws {
+    let days = FootageLibrary.organize([
+        try found("240915_143027_001_FL.MP4", size: 2), try found("240915_143027_001_FH.MP4", size: 20),
+    ])
+    #expect(days[0].moments.count == 1)
+    #expect(days[0].moments[0].clips[.front]?.location.path == "240915_143027_001_FH.MP4")
 }

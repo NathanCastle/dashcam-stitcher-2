@@ -42,10 +42,10 @@ public struct Rendering: Sendable {
         CMTime(value: CMTimeValue(frames), timescale: CMTimeScale(Frames.perSecond))
     }
 
-    private static func videoTrackID(_ camera: Camera) -> CMPersistentTrackID { camera == .a ? 1 : 2 }
-    private static func audioTrackID(_ camera: Camera) -> CMPersistentTrackID { camera == .a ? 3 : 4 }
+    private static func videoTrackID(_ camera: Camera) -> CMPersistentTrackID { CMPersistentTrackID(1 + camera.order * 2) }
+    private static func audioTrackID(_ camera: Camera) -> CMPersistentTrackID { CMPersistentTrackID(2 + camera.order * 2) }
 
-    /// Lays out the media. Both cameras are always included, so changing layout needs no rebuild.
+    /// Lays out the media. Every camera is always included, so changing layout needs no rebuild.
     @concurrent
     public static func make(media: MediaLayout, project: Project, store: ClipStore) async throws -> Rendering {
         var clips: [Int: [Camera: ClipStore.LoadedClip]] = [:]
@@ -58,7 +58,7 @@ public struct Rendering: Sendable {
 
         let composition = AVMutableComposition()
         var audioTrackIDs: Set<CMPersistentTrackID> = []
-        for camera in Camera.allCases {
+        for camera in Set(clips.values.flatMap(\.keys)).sorted() {
             let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: videoTrackID(camera))
             let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: audioTrackID(camera))
             guard let video, let audio else { throw ClipStore.Failure.noVideo }
@@ -83,10 +83,11 @@ public struct Rendering: Sendable {
         }
 
         let sizes = clips.values.flatMap(\.values).map(\.displaySize)
-        let height = sizes.map(\.height).max() ?? 1080
+        // Big enough to show the largest picture at full size, whatever its shape.
+        let height = (sizes.map { max($0.height, $0.width * 9 / 16) }.max() ?? 1080) / 2
         guard let asset = composition.copy() as? AVComposition else { throw ClipStore.Failure.unavailable }
         return Rendering(
-            asset: asset, fullSize: CGSize(width: (height * 16 / 9 / 2).rounded() * 2, height: height),
+            asset: asset, fullSize: CGSize(width: (height * 16 / 9).rounded() * 2, height: height.rounded() * 2),
             clips: clips, audioTrackIDs: audioTrackIDs)
     }
 
@@ -106,11 +107,11 @@ public struct Rendering: Sendable {
             let start = Self.time(slice.outputStart)
             let frame = CGRect(origin: .zero, size: renderSize)
             var layers: [AVVideoCompositionLayerInstruction] = []
-            if let mini = slice.mini {
+            if let mini = slice.mini, let camera = slice.miniCamera {
                 let rect = CGRect(
                     x: mini.x * frame.width, y: mini.y * frame.height,
                     width: mini.scale * frame.width, height: mini.scale * frame.height)
-                layers += [layer(slice.fullscreen.opposite, in: slice, fitting: rect, at: start)].compactMap(\.self)
+                layers += [layer(camera, in: slice, fitting: rect, at: start)].compactMap(\.self)
             }
             layers += [layer(slice.fullscreen, in: slice, fitting: frame, at: start)].compactMap(\.self)
             // Only cameras listed here are decoded, so a hidden camera costs nothing.
@@ -141,7 +142,7 @@ public struct Rendering: Sendable {
         return AVVideoCompositionLayerInstruction(configuration: configuration)
     }
 
-    /// Both microphones are in the composition. This turns the right one up at each point.
+    /// Every microphone is in the composition. This turns the right one up at each point.
     public func audioMix(plan: RenderPlan) -> AVAudioMix {
         let mix = AVMutableAudioMix()
         mix.inputParameters = Camera.allCases.filter { audioTrackIDs.contains(Self.audioTrackID($0)) }.map { camera in

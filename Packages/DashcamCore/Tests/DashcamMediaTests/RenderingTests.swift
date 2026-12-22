@@ -17,8 +17,10 @@ private struct Fixture {
 
     func cleanUp() { try? FileManager.default.removeItem(at: folder) }
 
-    func addClip(_ name: String, frames: Int, rate: Int32, luma: UInt8, cb: UInt8, cr: UInt8) async throws {
-        let writer = try AVAssetWriter(url: folder.appending(path: "DCIM/\(name)"), fileType: .mp4)
+    func addClip(_ name: String, frames: Int, rate: Int32, luma: UInt8, cb: UInt8, cr: UInt8, type: AVFileType = .mp4) async throws {
+        let file = folder.appending(path: "DCIM/\(name)")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let writer = try AVAssetWriter(url: file, fileType: type)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180,
         ])
@@ -49,6 +51,11 @@ private struct Fixture {
         try await addClip("121826_155738_261218_115738_01B.MP4", frames: 48, rate: 24, luma: 41, cb: 240, cr: 110)
         try await addClip("121826_155740_261218_115740_02A.MP4", frames: 60, rate: 30, luma: 81, cb: 90, cr: 240)
         try await addClip("121826_155740_261218_115740_03B.MP4", frames: 36, rate: 24, luma: 41, cb: 240, cr: 110)
+        return try await importAll()
+    }
+
+    /// Finds and adds everything, like the app does.
+    func importAll() async throws -> Project {
         await store.setRoot(root.id, url: folder)
         let found = FootageLibrary.organize(try await FootageScanner.scan(folder, rootID: root.id))
         let (moments, unreadable) = try await store.inspect(found.flatMap(\.moments)) { _ in }
@@ -166,4 +173,90 @@ private func camera(in image: CGImage, x: Double, y: Double) throws -> Camera? {
     task.cancel()
     await #expect(throws: (any Error).self) { try await task.value }
     #expect(!FileManager.default.fileExists(atPath: output.path))
+}
+
+@Test func threeCamerasInFoldersExport() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    // Front is red, rear is blue, and the cabin is red but ends early.
+    try await fixture.addClip("Normal/Front/NO20230115-143022-000123F.mp4", frames: 60, rate: 30, luma: 81, cb: 90, cr: 240)
+    try await fixture.addClip("Normal/Rear/NO20230115-143022-000124.mov", frames: 60, rate: 30, luma: 41, cb: 240, cr: 110, type: .mov)
+    try await fixture.addClip("Normal/Cabin/NO20230115-143023-000125.mp4", frames: 30, rate: 30, luma: 81, cb: 90, cr: 240)
+    var project = try await fixture.importAll()
+    #expect(project.moments.count == 1)
+    #expect(project.cameras == [.front, .rear, .interior])
+    project.update(project.segments[0].id) { $0.fullscreen = .rear; $0.showsMini = true; $0.miniCamera = .interior }
+
+    let (rendering, plan) = try await fixture.rendering(project)
+    let output = fixture.folder.appending(path: "out.mp4")
+    try await VideoExporter.export(rendering, plan: plan, to: output) { _ in }
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    func cameras(at seconds: Double) async throws -> [Camera?] {
+        let image = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
+        return try [(0.5, 0.5), (0.85, 0.85)].map { try camera(in: image, x: $0.0, y: $0.1) }
+    }
+    #expect(try await cameras(at: 0.5) == [.b, .a]) // The helper calls blue "b" and red "a".
+    #expect(try await cameras(at: 1.8) == [.b, .b])
+}
+
+@Test func clipsWithoutDatesAreOpenedAndOrdered() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    for name in ["GRMN0001.MP4", "GRMN0002.MP4"] {
+        try await fixture.addClip(name, frames: 60, rate: 30, luma: 81, cb: 90, cr: 240)
+    }
+    let clips = try await FootageScanner.scan(fixture.folder, rootID: fixture.root.id)
+    #expect(clips.map(\.location.path) == ["DCIM/GRMN0001.MP4", "DCIM/GRMN0002.MP4"])
+    #expect(clips.allSatisfy { $0.camera == .main && $0.duration == 2 })
+    #expect(clips.map(\.start) == clips.map(\.start).sorted())
+    #expect(FootageLibrary.organize(clips)[0].drives.count == 1)
+
+    // Once anything has a dashcam name, these are taken for unrelated videos.
+    try await fixture.addClip("20230115_143022_F.MP4", frames: 30, rate: 30, luma: 81, cb: 90, cr: 240)
+    #expect(try await FootageScanner.scan(fixture.folder, rootID: fixture.root.id).map(\.camera) == [.front])
+}
+
+@Test func recordingTimeAllowsForCameraHabits() throws {
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let zone = try #require(TimeZone(secondsFromGMT: -4 * 3600))
+    func recording(_ created: Date?, _ modified: Date?) -> FootageScanner.Recording? {
+        .init(created: created, modified: modified, duration: 60, timeZone: zone)
+    }
+    let end = start.addingTimeInterval(60)
+    #expect(recording(start, end)?.start == start)
+    #expect(recording(end, end)?.start == start)
+    #expect(recording(end, end.addingTimeInterval(8 * 3600))?.start == start)
+    #expect(recording(nil, end)?.start == start)
+    #expect(recording(Date(timeIntervalSince1970: 0), end)?.start == start)
+    #expect(recording(start, end)?.utcOffset == -4 * 3600)
+    #expect(recording(start, start.addingTimeInterval(4 * 3600 + 60))?.utcOffset == 0)
+    #expect(recording(nil, nil) == nil)
+}
+
+/// The real clips this app was made for. They're too large for git, so this only runs where they exist.
+private let samples = URL(filePath: #filePath).appending(path: "../../../../../example_footage").standardizedFileURL
+
+@Test(.enabled(if: FileManager.default.fileExists(atPath: samples.path)))
+func sampleFootageImports() async throws {
+    let root = FootageRoot(name: "Samples", bookmark: Data())
+    let store = ClipStore()
+    await store.setRoot(root.id, url: samples)
+    let days = FootageLibrary.organize(try await FootageScanner.scan(samples, rootID: root.id))
+    #expect(days.count == 1)
+    #expect(days[0].drives.count == 1)
+    #expect(days[0].moments.map { Set($0.clips.keys) } == [[.b], [.a, .b]])
+    #expect(days[0].moments[0].start == Date(timeIntervalSince1970: 1_797_609_401)) // 15:56:41 UTC
+    #expect(days[0].moments.allSatisfy { $0.utcOffset == -4 * 3600 })
+
+    let (moments, unreadable) = try await store.inspect(days[0].moments) { _ in }
+    #expect(unreadable == 0)
+    var project = Project()
+    project.add(moments, roots: [root])
+    #expect(project.moments.map(\.frameCount) == [1800, 926])
+    #expect(project.segments.map(\.settings) == [SegmentSettings(fullscreen: .a)])
+    let plan = RenderPlan(project: project)
+    let rendering = try await Rendering.make(media: .init(plan: plan), project: project, store: store)
+    #expect(rendering.fullSize == CGSize(width: 3840, height: 2160))
 }

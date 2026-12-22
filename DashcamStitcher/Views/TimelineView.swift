@@ -1,7 +1,7 @@
 import DashcamCore
 import SwiftUI
 
-/// Two camera tracks, cut into segments. Dimmed footage isn't in the finished picture.
+/// A track for each camera, cut into segments. Dimmed footage isn't in the finished picture.
 struct TimelineView: View {
     @Binding var zoom: Double
     @Environment(EditorModel.self) private var editor
@@ -11,7 +11,8 @@ struct TimelineView: View {
 
     static let rulerHeight = 24.0
     static let headerHeight = 18.0
-    static let laneHeight = 54.0
+    /// Tracks get shorter when there are many, so the preview keeps most of the window.
+    static func laneHeight(cameras: Int) -> Double { cameras <= 2 ? 54 : max(28, 132 / Double(cameras)) }
     static let inset = 12.0
     private static let maximumScale = 6.0
 
@@ -37,7 +38,7 @@ struct TimelineView: View {
             .onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { visible = $1 }
             .background { PlaybackFollower(scale: scale, visible: visible, position: $position) }
         }
-        .frame(height: Self.rulerHeight + Self.headerHeight + Self.laneHeight * 2 + 22)
+        .frame(height: Self.rulerHeight + Self.headerHeight + laneHeight * Double(cameras.count) + 22)
         .background(.background.secondary)
         .gesture(
             MagnifyGesture()
@@ -67,20 +68,26 @@ struct TimelineView: View {
         return low...max(low, Int((visible.maxX + margin) / scale))
     }
 
+    private var cameras: [Camera] { editor.plan.cameras }
+    private var laneHeight: Double { Self.laneHeight(cameras: cameras.count) }
+
     private var trackNames: some View {
         VStack(spacing: 0) {
             Color.clear.frame(height: Self.rulerHeight + Self.headerHeight)
-            ForEach(Camera.allCases, id: \.self) { camera in
+            ForEach(cameras, id: \.self) { camera in
                 Text(camera.rawValue)
-                    .font(.headline)
+                    .font(usesLetters ? .headline : .caption)
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
-                    .frame(height: Self.laneHeight)
-                    .accessibilityLabel("Camera \(camera.rawValue)")
+                    .frame(height: laneHeight)
+                    .accessibilityLabel(camera.name)
             }
             Spacer(minLength: 0)
         }
-        .frame(width: 32)
+        .frame(width: usesLetters ? 32 : 66)
     }
+
+    private var usesLetters: Bool { cameras.allSatisfy { $0.rawValue.count == 1 } }
 
     private func segments(_ scale: Double) -> some View {
         let shown = visibleFrames(scale)
@@ -112,9 +119,11 @@ private struct SegmentView: View {
         VStack(spacing: 0) {
             header.frame(width: width, height: TimelineView.headerHeight)
                 .background(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary))
-            ForEach(Camera.allCases, id: \.self) { camera in
-                Filmstrip(segment: segment, camera: camera, start: start, scale: scale, visible: visible)
-                    .frame(width: width, height: TimelineView.laneHeight, alignment: .leading)
+            let laneHeight = TimelineView.laneHeight(cameras: editor.plan.cameras.count)
+            ForEach(editor.plan.cameras, id: \.self) { camera in
+                Filmstrip(
+                    segment: segment, camera: camera, start: start, height: laneHeight, scale: scale, visible: visible)
+                    .frame(width: width, height: laneHeight, alignment: .leading)
             }
         }
         .clipShape(.rect(cornerRadius: 6))
@@ -153,12 +162,13 @@ private struct Filmstrip: View {
     let segment: Segment
     let camera: Camera
     let start: Int
+    let height: Double
     let scale: Double
     let visible: ClosedRange<Int>
     @Environment(EditorModel.self) private var editor
 
     var body: some View {
-        let tileWidth = TimelineView.laneHeight * 16 / 9
+        let tileWidth = height * 16 / 9
         let framesPerTile = tileWidth / scale
         let count = Int((Double(segment.frameCount) / framesPerTile).rounded(.up))
         let first = min(max(0, Int(Double(visible.lowerBound - start) / framesPerTile)), count)
@@ -167,7 +177,7 @@ private struct Filmstrip: View {
             Color.clear
             ForEach(first..<last, id: \.self) { index in
                 tile(at: Int(Double(index) * framesPerTile), framesPerTile: framesPerTile)
-                    .frame(width: tileWidth, height: TimelineView.laneHeight)
+                    .frame(width: tileWidth, height: height)
                     .offset(x: Double(index) * tileWidth)
             }
         }
@@ -185,12 +195,13 @@ private struct Filmstrip: View {
         }
     }
 
-    /// Whether this camera is in the picture, including when it stands in for the other one.
+    /// Whether this camera is in the picture, including when it stands in for another one.
     private func isUsed(at place: (index: Int, offset: Int), in moment: Moment) -> Bool {
         let settings = segment.settings
         if settings.isHidden { return false }
-        let otherHasFootage = moment.clips[camera.opposite].map { place.offset < $0.frameCount } ?? false
-        return settings.showsMini || settings.fullscreen == camera || !otherHasFootage
+        let available = Set(moment.clips.filter { place.offset < $0.value.frameCount }.keys)
+        let picture = settings.picture(available: available, cameras: editor.plan.cameras)
+        return picture?.fullscreen == camera || picture?.mini == camera
     }
 }
 
@@ -223,12 +234,13 @@ private struct Playhead: View {
     @Environment(EditorModel.self) private var editor
 
     var body: some View {
+        let lanes = TimelineView.laneHeight(cameras: editor.plan.cameras.count) * Double(editor.plan.cameras.count)
         VStack(spacing: 0) {
             Image(systemName: "arrowtriangle.down.fill").font(.system(size: 11)).frame(height: 10)
             Rectangle().frame(width: 2)
         }
         .foregroundStyle(.primary)
-        .frame(width: 14, height: TimelineView.rulerHeight + TimelineView.headerHeight + TimelineView.laneHeight * 2)
+        .frame(width: 14, height: TimelineView.rulerHeight + TimelineView.headerHeight + lanes)
         .offset(x: Double(editor.playhead) * scale - 7)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

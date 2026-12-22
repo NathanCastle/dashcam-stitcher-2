@@ -29,6 +29,8 @@ final class FootageBrowser {
         var days: [FoundDay] {
             if case .ready(let days) = state { days } else { [] }
         }
+        /// Every camera with footage here, in display order.
+        var cameras: [Camera] { Set(days.flatMap(\.moments).flatMap(\.clips.keys)).sorted() }
         var selectedMoments: [FoundMoment] {
             days.flatMap(\.moments).filter { selected.contains($0.id) }
         }
@@ -134,7 +136,9 @@ final class FootageBrowser {
             let days = FootageLibrary.organize(clips)
             sources[index].state = .ready(days)
             // The latest day is the most likely reason the card was just plugged in.
-            sources[index].selected = Set(days.first?.moments.map(\.id) ?? [])
+            let latest = days.first?.moments ?? []
+            let driving = latest.filter { !$0.isParking }
+            sources[index].selected = Set((driving.isEmpty ? latest : driving).map(\.id))
             if current?.days.isEmpty ?? true, !days.isEmpty { currentID = id }
         }
     }

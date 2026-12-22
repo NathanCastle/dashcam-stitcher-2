@@ -103,7 +103,7 @@ private struct MissingFootageView: View {
                 Button("Start Over", action: startOver)
             }
         }
-        .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder, .volume, .mpeg4Movie]) { result in
+        .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder, .volume, .movie]) { result in
             guard let url = try? result.get() else { return }
             Task { await editor.reconnect(root, at: url) }
         }

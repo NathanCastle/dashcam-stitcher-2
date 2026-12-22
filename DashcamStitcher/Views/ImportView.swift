@@ -37,7 +37,7 @@ struct ImportView: View {
             return !urls.isEmpty
         } isTargeted: { isDropTarget = $0 }
         .fileImporter(
-            isPresented: $isChoosing, allowedContentTypes: [.folder, .volume, .mpeg4Movie],
+            isPresented: $isChoosing, allowedContentTypes: [.folder, .volume, .movie],
             allowsMultipleSelection: true
         ) { result in
             if let urls = try? result.get() { browser.open(urls) }
@@ -109,7 +109,7 @@ struct ImportView: View {
                 "No Dashcam Footage Here", systemImage: "film.stack",
                 description: Text("Choose the card or folder that holds your clips."))
         case .ready(let days):
-            FootageList(days: days, selected: source.selected).id(source.id)
+            FootageList(days: days, cameras: source.cameras, selected: source.selected).id(source.id)
         }
     }
 
@@ -147,11 +147,13 @@ struct ImportView: View {
 /// Days, the drives in each day, and the clips in each drive, all with checkboxes.
 private struct FootageList: View {
     let days: [FoundDay]
+    let cameras: [Camera]
     let selected: Set<FoundMoment.ID>
     @State private var expanded: Set<Date>
 
-    init(days: [FoundDay], selected: Set<FoundMoment.ID>) {
+    init(days: [FoundDay], cameras: [Camera], selected: Set<FoundMoment.ID>) {
         self.days = days
+        self.cameras = cameras
         self.selected = selected
         // Open the newest day. When it has a single drive, go straight to the clips.
         var open = Set(days.prefix(1).map(\.id))
@@ -165,7 +167,9 @@ private struct FootageList: View {
                 DisclosureGroup(isExpanded: isExpanded(day.id)) {
                     ForEach(day.drives) { drive in
                         DisclosureGroup(isExpanded: isExpanded(Self.key(drive))) {
-                            ForEach(drive.moments) { MomentRow(moment: $0, isSelected: selected.contains($0.id)) }
+                            ForEach(drive.moments) {
+                                MomentRow(moment: $0, cameras: cameras, isSelected: selected.contains($0.id))
+                            }
                         } label: {
                             GroupRow(
                                 title: driveTitle(drive), moments: drive.moments, selected: selected, font: .body)
@@ -189,7 +193,7 @@ private struct FootageList: View {
     private func driveTitle(_ drive: FoundDrive) -> String {
         let start = drive.moments[0].localStart
         let end = start.addingTimeInterval(drive.estimatedDuration)
-        return "\(CameraTime.time(start)) – \(CameraTime.time(end))"
+        return "\(CameraTime.time(start)) – \(CameraTime.time(end))" + (drive.isParking ? ", parked" : "")
     }
 }
 
@@ -221,13 +225,15 @@ private struct GroupRow: View {
 
 private struct MomentRow: View {
     let moment: FoundMoment
+    /// Every camera in this footage, so the pictures line up between rows.
+    let cameras: [Camera]
     let isSelected: Bool
     @Environment(FootageBrowser.self) private var browser
 
     var body: some View {
         HStack(spacing: 10) {
             Checkmark(state: isSelected ? .on : .off)
-            ForEach(Camera.allCases, id: \.self) { camera in
+            ForEach(cameras, id: \.self) { camera in
                 Group {
                     if let clip = moment.clips[camera] {
                         FoundThumbnail(clip: clip)
@@ -240,8 +246,8 @@ private struct MomentRow: View {
             }
             Text(CameraTime.time(moment.localStart, seconds: true)).monospacedDigit()
             Spacer()
-            if let only = moment.clips.keys.first, moment.clips.count == 1 {
-                Text("Camera \(only.rawValue) only").foregroundStyle(.secondary)
+            if let only = moment.clips.keys.first, moment.clips.count == 1, cameras.count > 1 {
+                Text("\(only.name) only").foregroundStyle(.secondary)
             }
         }
         .contentShape(.rect)

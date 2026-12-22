@@ -13,13 +13,17 @@ public struct RenderPlan: Hashable, Sendable {
         /// Cameras with footage throughout the slice.
         public let available: Set<Camera>
         public let fullscreen: Camera
+        /// Set together with `miniCamera`.
         public let mini: MiniFrame?
+        public let miniCamera: Camera?
         public let audio: Camera?
 
         public var outputEnd: Int { outputStart + frameCount }
     }
 
     public let slices: [Slice]
+    /// Every camera in the project, in display order.
+    public let cameras: [Camera]
     /// Each segment's place on the timeline and in the output. Hidden segments have no output place.
     private let spans: [(timelineStart: Int, frameCount: Int, outputStart: Int?)]
 
@@ -29,6 +33,7 @@ public struct RenderPlan: Hashable, Sendable {
     public func hash(into hasher: inout Hasher) { hasher.combine(slices) }
 
     public init(project: Project) {
+        let projectCameras = project.cameras
         var slices: [Slice] = []
         var spans: [(timelineStart: Int, frameCount: Int, outputStart: Int?)] = []
         var timeline = 0
@@ -49,9 +54,7 @@ public struct RenderPlan: Hashable, Sendable {
                 let count = min(nextEnd - place.offset, segment.frameCount - consumed)
                 let settings = segment.settings
                 let cameras = Set(available.keys)
-                let fullscreen = cameras.contains(settings.fullscreen)
-                    ? settings.fullscreen : settings.fullscreen.opposite
-                let showsMini = settings.showsMini && cameras.count == 2
+                guard let picture = settings.picture(available: cameras, cameras: projectCameras) else { break }
                 slices.append(Slice(
                     segmentID: segment.id,
                     momentIndex: place.index,
@@ -59,21 +62,24 @@ public struct RenderPlan: Hashable, Sendable {
                     outputStart: output,
                     frameCount: count,
                     available: cameras,
-                    fullscreen: fullscreen,
-                    mini: showsMini ? settings.mini : nil,
+                    fullscreen: picture.fullscreen,
+                    mini: picture.mini == nil ? nil : settings.mini,
+                    miniCamera: picture.mini,
                     audio: Self.audio(for: settings.audio, in: moment)))
                 consumed += count
                 output += count
             }
         }
+        cameras = projectCameras
         self.slices = slices
         self.spans = spans
     }
 
-    /// Both microphones hear the same drive, so the other one stands in when the chosen one is missing.
+    /// Every microphone hears the same drive, so another one stands in when the chosen one is missing.
     private static func audio(for choice: AudioChoice, in moment: Moment) -> Camera? {
         guard let preferred = choice.camera else { return nil }
-        return [preferred, preferred.opposite].first { moment.clips[$0]?.hasAudio == true }
+        let recorded = moment.clips.filter(\.value.hasAudio).keys
+        return recorded.contains(preferred) ? preferred : recorded.min()
     }
 
     /// Converts a timeline frame to the output. Inside a hidden segment, gives where the video resumes.
