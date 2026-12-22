@@ -34,6 +34,11 @@ public struct ClipName: Hashable, Sendable {
         folder.lowercased().contains(/park(?:ing|ed)?(?![a-z])|time[ _\-]?lapse/)
     }
 
+    /// Whether a name has the pair of timestamps that only Miofive is known to use.
+    static func isMiofive(_ filename: String) -> Bool {
+        utcAndLocalStamp(in: filename[...]) != nil
+    }
+
     // MARK: Timestamps
 
     private struct Stamp {

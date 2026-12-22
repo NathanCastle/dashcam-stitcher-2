@@ -17,6 +17,9 @@ public struct RenderPlan: Hashable, Sendable {
         public let mini: MiniFrame?
         public let miniCamera: Camera?
         public let audio: Camera?
+        /// The part of each camera's picture to blur. Only has cameras that are showing.
+        public let stampBlurs: [Camera: Region]
+        public let annotations: [Annotation]
 
         public var outputEnd: Int { outputStart + frameCount }
     }
@@ -55,6 +58,12 @@ public struct RenderPlan: Hashable, Sendable {
                 let settings = segment.settings
                 let cameras = Set(available.keys)
                 guard let picture = settings.picture(available: cameras, cameras: projectCameras) else { break }
+                var stampBlurs: [Camera: Region] = [:]
+                if project.stampBlur.isOn {
+                    for camera in [picture.fullscreen, picture.mini].compactMap(\.self) {
+                        stampBlurs[camera] = project.stampRegion(for: camera, in: moment)
+                    }
+                }
                 slices.append(Slice(
                     segmentID: segment.id,
                     momentIndex: place.index,
@@ -65,7 +74,9 @@ public struct RenderPlan: Hashable, Sendable {
                     fullscreen: picture.fullscreen,
                     mini: picture.mini == nil ? nil : settings.mini,
                     miniCamera: picture.mini,
-                    audio: Self.audio(for: settings.audio, in: moment)))
+                    audio: Self.audio(for: settings.audio, in: moment),
+                    stampBlurs: stampBlurs,
+                    annotations: settings.annotations))
                 consumed += count
                 output += count
             }

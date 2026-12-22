@@ -31,6 +31,11 @@ To debug in VS Code, press F5. The “example footage” configuration opens `ex
 - **An edit is a list of segments.** Each has a range of footage and its own settings. A duplicate is another
   segment with the same range.
 - **Preview and export share one `RenderPlan`**, so they can't disagree.
+- **Blur Stamp covers the time, location and logo** in the whole video, including the mini view. Its regions belong to
+  each camera's picture, so they follow layout changes. The defaults in `StampBlur` were measured on Miofive S1 footage;
+  other footage gets a strip along the bottom.
+- **Text, blurs and blocks belong to a segment.** `EffectCompositor` draws them and the stamp blur. Without any of these,
+  AVFoundation's own compositor is used.
 - **There is one edit at a time.** It saves itself and reopens at launch. There is no project library, because
   dashcams overwrite old footage.
 

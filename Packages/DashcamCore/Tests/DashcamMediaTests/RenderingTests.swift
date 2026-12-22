@@ -1,5 +1,6 @@
 import AVFoundation
 import DashcamCore
+import ImageIO
 import Testing
 @testable import DashcamMedia
 
@@ -17,12 +18,33 @@ private struct Fixture {
 
     func cleanUp() { try? FileManager.default.removeItem(at: folder) }
 
+    @MainActor private static var lastWrite: Task<Void, any Error>?
+
+    /// Writes one clip at a time across all tests. Encoders that start together sometimes stall forever.
+    @MainActor
     func addClip(_ name: String, frames: Int, rate: Int32, luma: UInt8, cb: UInt8, cr: UInt8, type: AVFileType = .mp4) async throws {
+        let previous = Self.lastWrite
+        let write = Task {
+            _ = await previous?.result
+            try await writeClip(name, frames: frames, rate: rate, luma: luma, cb: cb, cr: cr, type: type)
+        }
+        Self.lastWrite = write
+        try await write.value
+    }
+
+    @concurrent
+    private func writeClip(_ name: String, frames: Int, rate: Int32, luma: UInt8, cb: UInt8, cr: UInt8, type: AVFileType) async throws {
         let file = folder.appending(path: "DCIM/\(name)")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let writer = try AVAssetWriter(url: file, fileType: type)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180,
+            // Dashcams say this too. Without it, players guess.
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ],
         ])
         let sink = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
         try writer.start()
@@ -164,6 +186,62 @@ private func camera(in image: CGImage, x: Double, y: Double) throws -> Camera? {
     #expect(try await cameras(at: 5.8) == [.a, .a, .a]) // B has ended, so A fills in.
 }
 
+/// The colour at a point of a frame, given as fractions.
+private func color(in image: CGImage, x: Double, y: Double) throws -> [Int] {
+    var pixel = [UInt8](repeating: 0, count: 4)
+    let context = try #require(CGContext(
+        data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let (width, height) = (Double(image.width), Double(image.height))
+    context.draw(image, in: CGRect(x: -x * width, y: -(1 - y) * height, width: width, height: height))
+    return pixel[..<3].map(Int.init)
+}
+
+@Test func annotationsAreDrawnWithoutChangingTheRest() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    var project = try await fixture.project()
+    project.split(at: 60)
+    project.update(project.segments[1].id) { $0.showsMini = true }
+
+    func frames(_ project: Project, at seconds: [Double]) async throws -> [CGImage] {
+        let (rendering, plan) = try await fixture.rendering(project)
+        let output = fixture.folder.appending(path: "\(UUID()).mp4")
+        try await VideoExporter.export(rendering, plan: plan, to: output) { _ in }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        var images: [CGImage] = []
+        for time in seconds {
+            images.append(try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image)
+        }
+        return images
+    }
+
+    let plain = try await frames(project, at: [1, 2.5])
+    project.update(project.segments[1].id) {
+        $0.annotations = [
+            .init(kind: .block, region: Region(x: 0, y: 0, width: 0.25, height: 0.25)),
+            // Straddles the edge of the mini view, so red and blue mix.
+            .init(kind: .blur, region: Region(x: 0.6, y: 0.75, width: 0.2, height: 0.2)),
+            .init(kind: .text("HHHH"), region: Region(x: 0.3, y: 0.3, width: 0.4, height: 0.3)),
+        ]
+    }
+    let drawn = try await frames(project, at: [1, 2.5])
+
+    // Outside the annotations nothing moves or changes colour, including where a segment has none.
+    for (image, x, y) in [(0, 0.1, 0.1), (0, 0.9, 0.9), (1, 0.1, 0.9), (1, 0.9, 0.1), (1, 0.85, 0.9)] {
+        let (before, after) = (try color(in: plain[image], x: x, y: y), try color(in: drawn[image], x: x, y: y))
+        #expect(zip(before, after).allSatisfy { abs($0 - $1) <= 6 }, "\(before) became \(after)")
+    }
+    #expect(try color(in: drawn[1], x: 0.1, y: 0.1).allSatisfy { $0 < 12 })
+    #expect(try color(in: drawn[1], x: 0.1, y: 0.35)[0] > 150)
+    let edge = try color(in: drawn[1], x: 0.6975, y: 0.85)
+    #expect(edge[0] > 60 && edge[2] > 60)
+    let label = try stride(from: 0.32, to: 0.68, by: 0.005).map { try color(in: drawn[1], x: $0, y: 0.42) }
+    #expect(label.contains { $0.allSatisfy { $0 > 180 } })
+}
+
 @Test func cancelledExportLeavesNothingBehind() async throws {
     let fixture = try Fixture()
     defer { fixture.cleanUp() }
@@ -259,4 +337,61 @@ func sampleFootageImports() async throws {
     let plan = RenderPlan(project: project)
     let rendering = try await Rendering.make(media: .init(plan: plan), project: project, store: store)
     #expect(rendering.fullSize == CGSize(width: 3840, height: 2160))
+}
+
+/// Set `STAMP_FRAMES` to a folder to save the frames and look at them.
+@Test(.enabled(if: FileManager.default.fileExists(atPath: samples.path)))
+func sampleStampsAreUnreadable() async throws {
+    let root = FootageRoot(name: "Samples", bookmark: Data())
+    let store = ClipStore()
+    await store.setRoot(root.id, url: samples)
+    let found = FootageLibrary.organize(try await FootageScanner.scan(samples, rootID: root.id)).flatMap(\.moments)
+    var project = Project()
+    project.add(try await store.inspect(found) { _ in }.moments, roots: [root])
+    project.split(at: 1800)
+    project.update(project.segments[1].id) { $0.showsMini = true }
+    let size = CGSize(width: 1920, height: 1080)
+
+    func frame(_ project: Project, second: Double) async throws -> CGImage {
+        let plan = RenderPlan(project: project)
+        let rendering = try await Rendering.make(media: .init(plan: plan), project: project, store: store)
+        let generator = AVAssetImageGenerator(asset: rendering.asset)
+        generator.videoComposition = rendering.videoComposition(plan: plan, renderSize: size)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        return try await generator.image(at: CMTime(seconds: second, preferredTimescale: 600)).image
+    }
+    /// The largest jump in brightness between neighbouring points along a line. Letters make big ones.
+    func contrast(_ image: CGImage, x: ClosedRange<Double>, y: Double) throws -> Int {
+        let values = try stride(from: x.lowerBound, to: x.upperBound, by: 2.0 / 1920).map {
+            try color(in: image, x: $0, y: y)[1]
+        }
+        return zip(values, values.dropFirst()).map { abs($0 - $1) }.max() ?? 0
+    }
+
+    var blurred = project
+    blurred.stampBlur.isOn = true
+    for (second, right) in [(15.0, 0.28), (75, 0.56)] {
+        let before = try await frame(project, second: second)
+        let after = try await frame(blurred, second: second)
+        #expect(try contrast(before, x: 0.02...right, y: 0.971) > 60)
+        #expect(try contrast(after, x: 0.02...right, y: 0.971) < 12)
+        if second == 75 { // B's stamp, in the mini view
+            #expect(try contrast(before, x: 0.705...0.78, y: 0.976) > 60)
+            #expect(try contrast(after, x: 0.705...0.78, y: 0.976) < 6)
+        }
+        // The picture outside the blur matches AVFoundation's own compositor.
+        for point in stride(from: 0.05, to: 0.95, by: 0.1) {
+            let (old, new) = (try color(in: before, x: point, y: 0.12), try color(in: after, x: point, y: 0.12))
+            #expect(zip(old, new).allSatisfy { abs($0 - $1) <= 25 }, "\(old) became \(new)")
+        }
+        if let folder = ProcessInfo.processInfo.environment["STAMP_FRAMES"] {
+            for (name, image) in [("before", before), ("after", after)] {
+                let url = URL(filePath: folder).appending(path: "\(name)-\(Int(second)).png")
+                let file = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+                CGImageDestinationAddImage(file, image, nil)
+                #expect(CGImageDestinationFinalize(file))
+            }
+        }
+    }
 }

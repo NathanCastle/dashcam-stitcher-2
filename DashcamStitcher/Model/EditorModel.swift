@@ -17,8 +17,11 @@ final class EditorModel {
     private(set) var importProgress: Double?
     /// A short, non-blocking message shown in the editor.
     private(set) var notice: String?
-    /// The mini view's position while it is being dragged.
-    private(set) var draftMini: MiniFrame?
+    /// The edit as it looks during a drag or while typing, before it's kept.
+    private(set) var draft: Project?
+    private(set) var draftPlan: RenderPlan?
+    /// The text being typed. Plain keys must not be shortcuts meanwhile.
+    private(set) var editingTextID: Annotation.ID?
     private(set) var rendering: Rendering?
 
     let player = AVPlayer()
@@ -52,6 +55,18 @@ final class EditorModel {
 
     var currentSegment: Segment? {
         project.segments.first { $0.id == currentSegmentID }
+    }
+
+    /// The segment as shown in the preview, including changes that aren't kept yet.
+    var shownSegment: Segment? {
+        (draft ?? project).segments.first { $0.id == currentSegmentID }
+    }
+
+    /// What the preview shows at the playhead.
+    var shownSlice: RenderPlan.Slice? {
+        let plan = draftPlan ?? plan
+        let frame = min(plan.outputFrame(timelineFrame: playhead), plan.frameCount - 1)
+        return plan.slices.first { frame < $0.outputEnd }
     }
 
     var isOffline: Bool { !missingRoots.isEmpty }
@@ -136,6 +151,7 @@ final class EditorModel {
     // MARK: Editing
 
     private func edit(_ name: String, _ change: (inout Project) -> Void) {
+        finishEditingText()
         var changed = project
         change(&changed)
         guard changed != project else { return }
@@ -161,7 +177,10 @@ final class EditorModel {
     private func apply(_ changed: Project) {
         project = changed
         plan = RenderPlan(project: changed)
+        draft = nil
+        draftPlan = nil
         setPlayhead(playhead)
+        if currentSegment?.settings.annotations.contains(where: { $0.id == editingTextID }) != true { editingTextID = nil }
         refreshPlayer()
     }
 
@@ -192,21 +211,94 @@ final class EditorModel {
         edit(name) { $0.update(id, change) }
     }
 
-    /// Moves the mini view live, without filling the undo history.
-    func dragMini(to frame: MiniFrame) {
+    /// Shows a change live, without filling the undo history. Each one replaces the last.
+    private func preview(_ change: (inout Project) -> Void) {
+        var changed = project
+        change(&changed)
+        let plan = RenderPlan(project: changed)
+        draft = changed
+        draftPlan = plan
+        applyLayout(plan: plan)
+    }
+
+    private func previewSettings(_ change: (inout SegmentSettings) -> Void) {
         guard let id = currentSegmentID else { return }
-        draftMini = frame
-        var draft = project
-        draft.update(id) { $0.mini = frame }
-        applyLayout(plan: RenderPlan(project: draft))
+        preview { $0.update(id, change) }
+    }
+
+    /// Makes the change being shown permanent, as one undoable step.
+    func keepDraft(_ name: String) {
+        guard let changed = draft else { return }
+        draft = nil
+        draftPlan = nil
+        if changed == project { applyLayout(plan: plan) } else { edit(name) { $0 = changed } }
+    }
+
+    func dragMini(to frame: MiniFrame) {
+        previewSettings { $0.mini = frame }
     }
 
     func finishDraggingMini() {
-        guard let frame = draftMini else { return }
-        draftMini = nil
-        let before = project
-        updateSettings("Move Mini View") { $0.mini = frame.snappedToCorner() }
-        if project == before { applyLayout(plan: plan) }
+        guard let frame = shownSegment?.settings.mini, draft != nil else { return }
+        dragMini(to: frame.snappedToCorner())
+        keepDraft("Move Mini View")
+    }
+
+    // MARK: Blurs, blocks and text
+
+    func toggleStampBlur() {
+        edit(project.stampBlur.isOn ? "Turn Off Stamp Blur" : "Blur Stamp") { $0.stampBlur.isOn.toggle() }
+    }
+
+    func dragStampBlur(of camera: Camera, to region: Region) {
+        preview { $0.stampBlur.adjusted[camera] = region }
+    }
+
+    /// Puts every camera's blur back over its stamp.
+    func resetStampBlur() {
+        edit("Reset Stamp Blur") { $0.stampBlur.adjusted = [:] }
+    }
+
+    func addAnnotation(_ kind: Annotation.Kind) {
+        guard let count = currentSegment?.settings.annotations.count else { return }
+        pause()
+        // Each one starts a little lower, so a new one never hides the last.
+        let shift = Double(count % 5) * 0.05
+        let region = switch kind {
+        case .text: Region(x: 0.3, y: 0.08 + shift, width: 0.4, height: 0.12)
+        case .blur, .block: Region(x: 0.4 + shift, y: 0.35 + shift, width: 0.2, height: 0.2)
+        }
+        let annotation = Annotation(kind: kind, region: region)
+        updateSettings("Add \(kind.name)") { $0.annotations.append(annotation) }
+        if case .text = kind { editingTextID = annotation.id }
+    }
+
+    func previewAnnotation(_ id: Annotation.ID, _ change: (inout Annotation) -> Void) {
+        previewSettings { settings in
+            guard let index = settings.annotations.firstIndex(where: { $0.id == id }) else { return }
+            change(&settings.annotations[index])
+        }
+    }
+
+    func editText(_ id: Annotation.ID) {
+        finishEditingText()
+        editingTextID = id
+    }
+
+    /// Keeps what was typed. Also runs before anything else changes, so typing is never lost.
+    func finishEditingText() {
+        guard let id = editingTextID else { return }
+        editingTextID = nil
+        let text = shownSegment?.settings.annotations.first { $0.id == id }
+        if case .text(let words)? = text?.kind, words.allSatisfy(\.isWhitespace) {
+            // Blank text would leave nothing but an outline.
+            previewSettings { $0.annotations.removeAll { $0.id == id } }
+        }
+        keepDraft("Edit Text")
+    }
+
+    func removeAnnotation(_ annotation: Annotation) {
+        updateSettings("Remove \(annotation.kind.name)") { $0.annotations.removeAll { $0.id == annotation.id } }
     }
 
     // MARK: Playback
@@ -217,6 +309,7 @@ final class EditorModel {
 
     func play() {
         guard player.currentItem != nil, plan.frameCount > 0 else { return }
+        finishEditingText()
         if plan.outputFrame(timelineFrame: playhead) >= plan.frameCount - 1 { setPlayhead(0) }
         isPlaying = true
         seek()
@@ -231,6 +324,7 @@ final class EditorModel {
     }
 
     func move(to frame: Int) {
+        finishEditingText()
         setPlayhead(frame)
         seek()
     }
@@ -344,6 +438,16 @@ final class EditorModel {
             missingRoots = missing
             for root in missing { await store.setRoot(root.id, url: nil) }
             unloadPlayer()
+        }
+    }
+}
+
+extension Annotation.Kind {
+    var name: String {
+        switch self {
+        case .blur: "Blur"
+        case .block: "Block"
+        case .text: "Text"
         }
     }
 }

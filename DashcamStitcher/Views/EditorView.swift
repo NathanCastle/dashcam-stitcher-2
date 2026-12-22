@@ -33,6 +33,12 @@ struct EditorView: View {
                 Button("Start Over", systemImage: "trash") { isConfirmingStartOver = true }
                     .help("Clear the timeline and choose new footage")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Toggle("Blur Stamp", systemImage: "mappin.slash", isOn: Binding(
+                    get: { editor.project.stampBlur.isOn }, set: { _ in editor.toggleStampBlur() }))
+                    .labelStyle(.titleAndIcon)
+                    .help("Blur the time, location and logo from the dashcam, throughout the video")
+            }
             ToolbarItem(placement: .primaryAction) { ExportButton() }
         }
         .sheet(isPresented: $isAddingFootage) {

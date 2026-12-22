@@ -63,6 +63,10 @@ struct SegmentBar: View {
                 editor.updateSettings(settings.isHidden ? "Show" : "Hide") { $0.isHidden.toggle() }
             }
             .help(settings.isHidden ? "Put this segment back in the video" : "Leave this segment out of the video")
+            Menu("Add", systemImage: "plus.viewfinder") { AnnotationButtons() }
+                .fixedSize()
+                .disabled(settings.isHidden)
+                .help("Add text, a blur or a block to this segment")
             Button("Delete", systemImage: "trash") { editor.deleteSegment() }
                 .labelStyle(.iconOnly)
                 .disabled(editor.project.segments.count < 2)
@@ -115,6 +119,16 @@ struct SegmentBar: View {
             $0.showsMini = choice.mini != nil
             if let mini = choice.mini { $0.miniCamera = mini }
         }
+    }
+}
+
+struct AnnotationButtons: View {
+    @Environment(EditorModel.self) private var editor
+
+    var body: some View {
+        Button("Text", systemImage: "textformat") { editor.addAnnotation(.text("Text")) }
+        Button("Blur", systemImage: "drop.halffull") { editor.addAnnotation(.blur) }
+        Button("Block", systemImage: "rectangle.fill") { editor.addAnnotation(.block) }
     }
 }
 

@@ -62,6 +62,11 @@ struct RootView: View {
 struct EditorCommands: Commands {
     let editor: EditorModel
 
+    /// Menu shortcuts come before text fields, so ones without ⌘ are off while typing.
+    private func plain(_ key: KeyEquivalent, modifiers: EventModifiers = []) -> KeyboardShortcut? {
+        editor.editingTextID == nil ? KeyboardShortcut(key, modifiers: modifiers) : nil
+    }
+
     var body: some Commands {
         CommandMenu("Segment") {
             Button("Split at Playhead") { editor.split() }
@@ -76,25 +81,40 @@ struct EditorCommands: Commands {
             .keyboardShortcut("h", modifiers: [.command, .shift])
             .disabled(editor.currentSegment == nil)
             Button("Delete") { editor.deleteSegment() }
-                .keyboardShortcut(.delete, modifiers: [])
+                .keyboardShortcut(plain(.delete))
                 .disabled(editor.project.segments.count < 2)
+        }
+        CommandMenu("Annotate") {
+            Toggle("Blur Time, Location and Logo", isOn: Binding(
+                get: { editor.project.stampBlur.isOn }, set: { _ in editor.toggleStampBlur() }))
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .disabled(editor.project.isEmpty)
+            Button("Reset Blur Position") { editor.resetStampBlur() }
+                .disabled(editor.project.stampBlur.adjusted.isEmpty)
+            Divider()
+            Group {
+                Button("Add Text") { editor.addAnnotation(.text("Text")) }
+                Button("Add Blur") { editor.addAnnotation(.blur) }
+                Button("Add Block") { editor.addAnnotation(.block) }
+            }
+            .disabled(editor.currentSegment?.settings.isHidden != false)
         }
         CommandMenu("Playback") {
             Button(editor.isPlaying ? "Pause" : "Play") { editor.togglePlayback() }
-                .keyboardShortcut(.space, modifiers: [])
+                .keyboardShortcut(plain(.space))
             Divider()
             Button("Forward One Frame") { editor.step(by: 1) }
-                .keyboardShortcut(.rightArrow, modifiers: [])
+                .keyboardShortcut(plain(.rightArrow))
             Button("Back One Frame") { editor.step(by: -1) }
-                .keyboardShortcut(.leftArrow, modifiers: [])
+                .keyboardShortcut(plain(.leftArrow))
             Button("Forward One Second") { editor.step(by: 30) }
-                .keyboardShortcut(.rightArrow, modifiers: .shift)
+                .keyboardShortcut(plain(.rightArrow, modifiers: .shift))
             Button("Back One Second") { editor.step(by: -30) }
-                .keyboardShortcut(.leftArrow, modifiers: .shift)
+                .keyboardShortcut(plain(.leftArrow, modifiers: .shift))
             Button("Next Edit") { editor.jump(forward: true) }
-                .keyboardShortcut(.downArrow, modifiers: [])
+                .keyboardShortcut(plain(.downArrow))
             Button("Previous Edit") { editor.jump(forward: false) }
-                .keyboardShortcut(.upArrow, modifiers: [])
+                .keyboardShortcut(plain(.upArrow))
         }
     }
 }

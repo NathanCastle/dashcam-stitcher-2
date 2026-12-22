@@ -103,15 +103,34 @@ public struct Rendering: Sendable {
     // MARK: Layout
 
     public func videoComposition(plan: RenderPlan, renderSize: CGSize) -> AVVideoComposition {
-        let instructions = plan.slices.map { slice in
+        // AVFoundation's own compositor can't blur or draw, but it's the quickest for everything else.
+        let needsEffects = plan.slices.contains { !$0.stampBlurs.isEmpty || !$0.annotations.isEmpty }
+        let instructions: [any AVVideoCompositionInstructionProtocol] =
+            needsEffects ? effectInstructions(plan: plan, renderSize: renderSize) : layerInstructions(plan: plan, renderSize: renderSize)
+        return AVVideoComposition(configuration: .init(
+            colorPrimaries: AVVideoColorPrimaries_ITU_R_709_2,
+            colorTransferFunction: AVVideoTransferFunction_ITU_R_709_2,
+            colorYCbCrMatrix: AVVideoYCbCrMatrix_ITU_R_709_2,
+            customVideoCompositorClass: needsEffects ? EffectCompositor.self : nil,
+            frameDuration: Self.time(1), instructions: instructions, renderSize: renderSize))
+    }
+
+    /// Where a camera's picture is when it fills the frame, as fractions. Smaller than the frame if it isn't 16:9.
+    public func pictureFrame(of camera: Camera, momentIndex: Int) -> CGRect {
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        guard let clip = clips[momentIndex]?[camera] else { return whole }
+        let wide = CGRect(x: 0, y: 0, width: 16, height: 9)
+        let rect = Self.fit(clip, in: wide).rect
+        return CGRect(x: rect.minX / 16, y: rect.minY / 9, width: rect.width / 16, height: rect.height / 9)
+    }
+
+    private func layerInstructions(plan: RenderPlan, renderSize: CGSize) -> [any AVVideoCompositionInstructionProtocol] {
+        let frame = CGRect(origin: .zero, size: renderSize)
+        return plan.slices.map { slice in
             let start = Self.time(slice.outputStart)
-            let frame = CGRect(origin: .zero, size: renderSize)
             var layers: [AVVideoCompositionLayerInstruction] = []
             if let mini = slice.mini, let camera = slice.miniCamera {
-                let rect = CGRect(
-                    x: mini.x * frame.width, y: mini.y * frame.height,
-                    width: mini.scale * frame.width, height: mini.scale * frame.height)
-                layers += [layer(camera, in: slice, fitting: rect, at: start)].compactMap(\.self)
+                layers += [layer(camera, in: slice, fitting: Self.rect(of: mini, in: frame), at: start)].compactMap(\.self)
             }
             layers += [layer(slice.fullscreen, in: slice, fitting: frame, at: start)].compactMap(\.self)
             // Only cameras listed here are decoded, so a hidden camera costs nothing.
@@ -119,26 +138,63 @@ public struct Rendering: Sendable {
                 layerInstructions: layers,
                 timeRange: CMTimeRange(start: start, duration: Self.time(slice.frameCount))))
         }
-        return AVVideoComposition(configuration: .init(
-            colorPrimaries: AVVideoColorPrimaries_ITU_R_709_2,
-            colorTransferFunction: AVVideoTransferFunction_ITU_R_709_2,
-            colorYCbCrMatrix: AVVideoYCbCrMatrix_ITU_R_709_2,
-            frameDuration: Self.time(1), instructions: instructions, renderSize: renderSize))
+    }
+
+    private func effectInstructions(plan: RenderPlan, renderSize: CGSize) -> [any AVVideoCompositionInstructionProtocol] {
+        let frame = CGRect(origin: .zero, size: renderSize)
+        // Segments that were split or duplicated often share their text.
+        var labels: [Annotation: CGImage] = [:]
+        return plan.slices.map { slice in
+            // From back to front.
+            var pictures: [(Camera, CGRect)] = [(slice.fullscreen, frame)]
+            if let mini = slice.mini, let camera = slice.miniCamera { pictures.append((camera, Self.rect(of: mini, in: frame))) }
+            return EffectInstruction(
+                timeRange: CMTimeRange(start: Self.time(slice.outputStart), duration: Self.time(slice.frameCount)),
+                pictures: pictures.compactMap { camera, rect in
+                    guard let clip = clips[slice.momentIndex]?[camera] else { return nil }
+                    let fitted = Self.fit(clip, in: rect)
+                    return .init(
+                        trackID: Self.videoTrackID(camera), transform: fitted.transform, frame: fitted.rect,
+                        blur: slice.stampBlurs[camera].map { $0.rect(in: fitted.rect) })
+                },
+                annotations: slice.annotations.compactMap { annotation in
+                    let rect = annotation.region.rect(in: frame)
+                    switch annotation.kind {
+                    case .blur: return .blur(rect)
+                    case .block: return .block(rect)
+                    case .text(let text):
+                        if labels[annotation] == nil { labels[annotation] = TextLabel.image(text, size: rect.size) }
+                        return labels[annotation].map { .image($0, rect) }
+                    }
+                })
+        }
+    }
+
+    private static func rect(of mini: MiniFrame, in frame: CGRect) -> CGRect {
+        CGRect(
+            x: mini.x * frame.width, y: mini.y * frame.height,
+            width: mini.scale * frame.width, height: mini.scale * frame.height)
+    }
+
+    /// Centres a clip's picture in a rectangle, as large as fits.
+    private static func fit(_ clip: ClipStore.LoadedClip, in rect: CGRect) -> (transform: CGAffineTransform, rect: CGRect) {
+        let picture = CGRect(origin: .zero, size: clip.naturalSize).applying(clip.transform)
+        let scale = min(rect.width / picture.width, rect.height / picture.height)
+        let size = CGSize(width: picture.width * scale, height: picture.height * scale)
+        let fitted = CGRect(origin: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), size: size)
+        let transform = clip.transform
+            .concatenating(.init(translationX: -picture.minX, y: -picture.minY))
+            .concatenating(.init(scaleX: scale, y: scale))
+            .concatenating(.init(translationX: fitted.minX, y: fitted.minY))
+        return (transform, fitted)
     }
 
     private func layer(
         _ camera: Camera, in slice: RenderPlan.Slice, fitting rect: CGRect, at time: CMTime
     ) -> AVVideoCompositionLayerInstruction? {
         guard let clip = clips[slice.momentIndex]?[camera] else { return nil }
-        let picture = CGRect(origin: .zero, size: clip.naturalSize).applying(clip.transform)
-        let scale = min(rect.width / picture.width, rect.height / picture.height)
-        let transform = clip.transform
-            .concatenating(.init(translationX: -picture.minX, y: -picture.minY))
-            .concatenating(.init(scaleX: scale, y: scale))
-            .concatenating(.init(
-                translationX: rect.midX - picture.width * scale / 2, y: rect.midY - picture.height * scale / 2))
         var configuration = AVVideoCompositionLayerInstruction.Configuration(trackID: Self.videoTrackID(camera))
-        configuration.setTransform(transform, at: time)
+        configuration.setTransform(Self.fit(clip, in: rect).transform, at: time)
         return AVVideoCompositionLayerInstruction(configuration: configuration)
     }
 

@@ -1,0 +1,183 @@
+import AVFoundation
+import CoreImage
+import CoreText
+import DashcamCore
+
+extension Region {
+    func rect(in frame: CGRect) -> CGRect {
+        CGRect(
+            x: frame.minX + x * frame.width, y: frame.minY + y * frame.height,
+            width: width * frame.width, height: height * frame.height)
+    }
+}
+
+/// What `EffectCompositor` draws for one slice. Rectangles are in output pixels from the top left.
+final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol, Sendable {
+    struct Picture: Sendable {
+        let trackID: CMPersistentTrackID
+        let transform: CGAffineTransform
+        let frame: CGRect
+        let blur: CGRect?
+    }
+
+    enum Drawing: Sendable {
+        case blur(CGRect)
+        case block(CGRect)
+        case image(CGImage, CGRect)
+    }
+
+    let timeRange: CMTimeRange
+    let enablePostProcessing = false
+    let containsTweening = false
+    let passthroughTrackID = kCMPersistentTrackID_Invalid
+    /// From back to front.
+    let pictures: [Picture]
+    let annotations: [Drawing]
+
+    /// Only these cameras are decoded.
+    var requiredSourceTrackIDs: [NSValue]? { pictures.map { NSNumber(value: $0.trackID) } }
+
+    init(timeRange: CMTimeRange, pictures: [Picture], annotations: [Drawing]) {
+        self.timeRange = timeRange
+        self.pictures = pictures
+        self.annotations = annotations
+    }
+}
+
+/// Lays out the cameras like AVFoundation's own compositor, then adds blurs, blocks and text.
+final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
+    enum Failure: Error { case noBuffer }
+
+    private static let pixels: [String: any Sendable] = [
+        kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange],
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+    ]
+    var sourcePixelBufferAttributes: [String: any Sendable]? { Self.pixels }
+    var requiredPixelBufferAttributesForRenderContext: [String: any Sendable] { Self.pixels }
+
+    /// Everything is Rec. 709 in and out, so converting colours would only cost time.
+    private let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
+
+    func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
+
+    func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
+        guard let instruction = request.videoCompositionInstruction as? EffectInstruction,
+              let output = request.renderContext.newPixelBuffer()
+        else { return request.finish(with: Failure.noBuffer) }
+        let bounds = CGRect(origin: .zero, size: request.renderContext.size)
+
+        var image = CIImage(color: .black).cropped(to: bounds)
+        for picture in instruction.pictures {
+            guard let source = request.sourceFrame(byTrackID: picture.trackID) else { continue }
+            image = draw(source, as: picture, height: bounds.height).composited(over: image)
+        }
+        for annotation in instruction.annotations {
+            switch annotation {
+            case .blur(let rect):
+                image = blur(rect.flipped(in: bounds.height), of: image, strength: bounds.height)
+            case .block(let rect):
+                image = CIImage(color: .black).cropped(to: rect.flipped(in: bounds.height)).composited(over: image)
+            case .image(let label, let rect):
+                let place = rect.flipped(in: bounds.height)
+                image = CIImage(cgImage: label, options: [.colorSpace: NSNull()])
+                    .transformed(by: .init(translationX: place.minX.rounded(), y: place.minY.rounded()))
+                    .composited(over: image)
+            }
+        }
+        context.render(image, to: output, bounds: bounds, colorSpace: nil)
+        request.finish(withComposedVideoFrame: output)
+    }
+
+    private func draw(_ source: CVPixelBuffer, as picture: EffectInstruction.Picture, height: Double) -> CIImage {
+        let raw = CIImage(cvPixelBuffer: source, options: [.colorSpace: NSNull()])
+        // Core Image measures from the bottom left, and layouts from the top left.
+        let transform = CGAffineTransform(scaleX: 1, y: -1)
+            .concatenating(.init(translationX: 0, y: raw.extent.height))
+            .concatenating(picture.transform)
+            .concatenating(.init(scaleX: 1, y: -1))
+            .concatenating(.init(translationX: 0, y: height))
+        let frame = picture.frame.flipped(in: height).roundedToPixels
+        // Extending the edges first keeps the outermost pixels solid.
+        let placed = raw.clampedToExtent().transformed(by: transform, highQualityDownsample: true).cropped(to: frame)
+        guard let area = picture.blur else { return placed }
+        return blur(area.flipped(in: height), of: placed, strength: frame.height)
+    }
+
+    /// Strong enough that a stamp's letters, about 3% of the picture's height, leave no shapes behind.
+    private func blur(_ area: CGRect, of image: CIImage, strength height: Double) -> CIImage {
+        let area = area.integral.intersection(image.extent)
+        guard !area.isEmpty else { return image }
+        return image.clampedToExtent()
+            .applyingGaussianBlur(sigma: height * 0.022)
+            // Any transparency here would let the original show through.
+            .settingAlphaOne(in: area)
+            .cropped(to: area)
+            .composited(over: image)
+    }
+}
+
+private extension CGRect {
+    func flipped(in height: Double) -> CGRect {
+        CGRect(x: minX, y: height - maxY, width: width, height: self.height)
+    }
+
+    var roundedToPixels: CGRect {
+        let (left, bottom) = (minX.rounded(), minY.rounded())
+        return CGRect(x: left, y: bottom, width: maxX.rounded() - left, height: maxY.rounded() - bottom)
+    }
+}
+
+/// White text on a translucent dark background, so it reads over any footage.
+enum TextLabel {
+    static func image(_ text: String, size: CGSize) -> CGImage? {
+        let width = Int(size.width.rounded()), height = Int(size.height.rounded())
+        guard !text.allSatisfy(\.isWhitespace), width > 0, height > 0,
+              let space = CGColorSpace(name: CGColorSpace.itur_709),
+              let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let radius = min(bounds.width, bounds.height) * 0.15
+        context.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.setFillColor(CGColor(gray: 0, alpha: 0.6))
+        context.fillPath()
+
+        let padding = min(bounds.width, bounds.height) * 0.12
+        let area = bounds.insetBy(dx: padding, dy: padding)
+        let lines = largestLines(text, fitting: area.size)
+        let lineHeight = lines.first.map(Self.height) ?? 0
+        var baseline = area.midY + lineHeight * Double(lines.count) / 2
+        for line in lines {
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            context.textPosition = CGPoint(x: area.midX - width / 2, y: baseline - ascent)
+            CTLineDraw(line, context)
+            baseline -= lineHeight
+        }
+        return context.makeImage()
+    }
+
+    private static func height(_ line: CTLine) -> Double {
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        _ = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+        return ascent + descent
+    }
+
+    /// The largest type that fits without wrapping, so only the user's own line breaks count.
+    private static func largestLines(_ text: String, fitting size: CGSize) -> [CTLine] {
+        func lines(_ pointSize: Double) -> [CTLine] {
+            let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, pointSize, nil) ?? CTFont("Helvetica-Bold" as CFString, size: pointSize)
+            let attributes = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: CGColor(gray: 1, alpha: 1)] as CFDictionary
+            return text.split(separator: "\n", omittingEmptySubsequences: false).compactMap { line in
+                CFAttributedStringCreate(nil, String(line) as CFString, attributes).map(CTLineCreateWithAttributedString)
+            }
+        }
+        // Text grows in proportion to its point size, so one measurement is enough.
+        let sample = lines(100)
+        let width = sample.map { CTLineGetTypographicBounds($0, nil, nil, nil) }.max() ?? 0
+        let height = (sample.first.map(height) ?? 0) * Double(sample.count)
+        guard width > 0, height > 0 else { return [] }
+        return lines(100 * min(size.width / width, size.height / height))
+    }
+}

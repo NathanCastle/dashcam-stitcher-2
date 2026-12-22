@@ -113,6 +113,8 @@ public struct SegmentSettings: Codable, Hashable, Sendable {
     public var audio: AudioChoice
     /// Hidden segments stay on the timeline but are left out of the video.
     public var isHidden = false
+    /// Drawn in order, so later ones are on top.
+    public var annotations: [Annotation] = []
 
     /// Starts with one camera's picture and sound.
     public init(fullscreen: Camera = .a, showsMini: Bool = false) {
@@ -157,6 +159,7 @@ public struct Project: Codable, Hashable, Sendable {
     /// Append-only, so segments' source positions stay valid when footage is added.
     public private(set) var moments: [Moment] = []
     public private(set) var segments: [Segment] = []
+    public var stampBlur = StampBlur()
 
     public init() {}
 
@@ -220,6 +223,16 @@ public struct Project: Codable, Hashable, Sendable {
             start += moment.frameCount
         }
         return nil
+    }
+
+    /// Where a camera's stamp is in its picture.
+    public func stampRegion(for camera: Camera, in moment: Moment) -> Region? {
+        guard let location = moment.clips[camera]?.location else { return nil }
+        // A clip opened by itself has no path, but its root has the file's name.
+        let name = location.path.isEmpty
+            ? roots.first { $0.id == location.rootID }?.name ?? ""
+            : location.path.split(separator: "/").last.map(String.init) ?? ""
+        return stampBlur.region(for: camera, filename: name)
     }
 
     private func captureDate(sourceFrame: Int) -> Date? {

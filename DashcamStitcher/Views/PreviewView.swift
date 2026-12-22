@@ -1,7 +1,7 @@
 import DashcamCore
 import SwiftUI
 
-/// The finished picture at the playhead, with a draggable mini view.
+/// The finished picture at the playhead, with handles for everything that can be moved.
 struct PreviewView: View {
     @Environment(EditorModel.self) private var editor
 
@@ -14,20 +14,105 @@ struct PreviewView: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(.black.opacity(0.75))
-                } else if !editor.isPlaying, let mini = visibleMini {
-                    MiniHandle(mini: editor.draftMini ?? mini)
+                } else if !editor.isPlaying, let slice = editor.shownSlice {
+                    // In the order they're drawn, so the one on top is the one that's dragged.
+                    ZStack(alignment: .topLeading) {
+                        StampHandle(slice: slice)
+                        if let mini = slice.mini { MiniHandle(mini: mini) }
+                        ForEach(slice.annotations) { AnnotationHandle(annotation: $0) }
+                    }
+                    .coordinateSpace(.named("preview"))
                 }
             }
             .aspectRatio(16 / 9, contentMode: .fit)
             .background(.black)
             .clipShape(.rect(cornerRadius: 6))
     }
+}
 
-    /// The mini view at the playhead, or nil when that camera has no footage there.
-    private var visibleMini: MiniFrame? {
-        guard editor.currentSegment?.settings.showsMini == true else { return nil }
-        let frame = min(editor.plan.outputFrame(timelineFrame: editor.playhead), editor.plan.frameCount - 1)
-        return editor.plan.slices.first { frame < $0.outputEnd }?.mini
+/// Adjusts the stamp blur on the camera that fills the frame. The mini view's blur follows its own camera.
+private struct StampHandle: View {
+    let slice: RenderPlan.Slice
+    @Environment(EditorModel.self) private var editor
+
+    var body: some View {
+        if let region = slice.stampBlurs[slice.fullscreen] {
+            GeometryReader { geometry in
+                let size = geometry.size
+                let picture = editor.rendering?.pictureFrame(of: slice.fullscreen, momentIndex: slice.momentIndex)
+                    ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+                RegionHandle(
+                    name: "Stamp Blur", region: region,
+                    frame: CGRect(
+                        x: picture.minX * size.width, y: picture.minY * size.height,
+                        width: picture.width * size.width, height: picture.height * size.height),
+                    onChange: { editor.dragStampBlur(of: slice.fullscreen, to: $0) },
+                    onEnd: { editor.keepDraft("Move Stamp Blur") },
+                    onRemove: { editor.toggleStampBlur() })
+                    .contextMenu {
+                        Button("Reset Position") { editor.resetStampBlur() }
+                            .disabled(editor.project.stampBlur.adjusted.isEmpty)
+                        Button("Turn Off") { editor.toggleStampBlur() }
+                    }
+            }
+        }
+    }
+}
+
+private struct AnnotationHandle: View {
+    let annotation: Annotation
+    @Environment(EditorModel.self) private var editor
+
+    var body: some View {
+        GeometryReader { geometry in
+            RegionHandle(
+                name: annotation.kind.name, region: annotation.region,
+                frame: CGRect(origin: .zero, size: geometry.size),
+                onChange: { region in editor.previewAnnotation(annotation.id) { $0.region = region } },
+                onEnd: { editor.keepDraft("Move \(annotation.kind.name)") },
+                onRemove: { editor.removeAnnotation(annotation) })
+                .onTapGesture {
+                    if case .text = annotation.kind { editor.editText(annotation.id) }
+                }
+                .contextMenu {
+                    if case .text = annotation.kind { Button("Edit Text") { editor.editText(annotation.id) } }
+                    Button("Remove", role: .destructive) { editor.removeAnnotation(annotation) }
+                }
+                // Anchored to the whole layer because offsets don't move a popover's anchor.
+                .popover(
+                    isPresented: Binding(
+                        get: { editor.editingTextID == annotation.id },
+                        set: { if !$0, editor.editingTextID == annotation.id { editor.finishEditingText() } }),
+                    attachmentAnchor: .rect(.rect(CGRect(
+                        x: annotation.region.x * geometry.size.width, y: annotation.region.y * geometry.size.height,
+                        width: annotation.region.width * geometry.size.width,
+                        height: annotation.region.height * geometry.size.height)))
+                ) {
+                    TextEditorPopover(annotation: annotation)
+                }
+        }
+    }
+}
+
+private struct TextEditorPopover: View {
+    let annotation: Annotation
+    @Environment(EditorModel.self) private var editor
+    @FocusState private var isFocused: Bool
+    @State private var text = ""
+
+    var body: some View {
+        TextField("Text", text: $text, axis: .vertical)
+            .textFieldStyle(.roundedBorder)
+            .lineLimit(1...4)
+            .frame(width: 260)
+            .padding(12)
+            .focused($isFocused)
+            .onAppear {
+                if case .text(let current) = annotation.kind { text = current }
+                isFocused = true
+            }
+            .onChange(of: text) { editor.previewAnnotation(annotation.id) { $0.kind = .text(text) } }
+            .onSubmit { editor.finishEditingText() }
     }
 }
 
@@ -60,7 +145,6 @@ private struct MiniHandle: View {
                 .frame(width: size.width * mini.scale, height: size.height * mini.scale)
                 .offset(x: size.width * mini.x, y: size.height * mini.y)
         }
-        .coordinateSpace(.named("preview"))
         .help("Drag to move, or drag the dot to resize")
     }
 
