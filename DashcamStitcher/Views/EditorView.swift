@@ -8,6 +8,7 @@ struct EditorView: View {
     @State private var isConfirmingStartOver = false
     @State private var zoom = 0.0
     @AppStorage("showsTranscript") private var showsTranscript = true
+    @AppStorage("showsAction") private var showsAction = true
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -53,6 +54,10 @@ struct EditorView: View {
                 StampPicker()
             }
             ToolbarItem(placement: .primaryAction) { ExportButton() }
+            ToolbarItem(placement: .primaryAction) {
+                Toggle("Action", systemImage: "bolt", isOn: $showsAction)
+                    .help("Show where the action is: rough driving and water")
+            }
             if hasTranscript {
                 ToolbarItem(placement: .primaryAction) {
                     Toggle("Transcript", systemImage: "text.bubble", isOn: $showsTranscript)
@@ -65,6 +70,7 @@ struct EditorView: View {
         .toolbar(removing: .title)
         #endif
         .task(id: job) { await editor.transcript.listen(job) }
+        .task(id: actionJob) { await editor.action.look(actionJob) }
         .sheet(isPresented: Binding(
             get: { hasTranscript && showsTranscript && sizeClass == .compact }, set: { showsTranscript = $0 })
         ) {
@@ -91,6 +97,10 @@ extension EditorView {
         .init(
             isWanted: showsTranscript, isOffline: editor.isOffline, moments: editor.project.moments,
             attempt: editor.transcript.attempt)
+    }
+
+    private var actionJob: ActionModel.Job {
+        .init(isWanted: showsAction, isOffline: editor.isOffline, moments: editor.project.moments)
     }
 }
 
@@ -119,6 +129,7 @@ private struct StampPicker: View {
 
 private struct TransportView: View {
     @Environment(EditorModel.self) private var editor
+    @AppStorage("showsAction") private var showsAction = true
 
     var body: some View {
         HStack {
@@ -133,6 +144,7 @@ private struct TransportView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 18) {
+                if showsAction { actionButton(forward: false) }
                 Button("Previous Edit", systemImage: "backward.end.fill") { editor.jump(forward: false) }
                 Button(editor.isPlaying ? "Pause" : "Play", systemImage: editor.isPlaying ? "pause.fill" : "play.fill") {
                     editor.togglePlayback()
@@ -140,6 +152,7 @@ private struct TransportView: View {
                 .font(.title2)
                 .frame(width: 28)
                 Button("Next Edit", systemImage: "forward.end.fill") { editor.jump(forward: true) }
+                if showsAction { actionButton(forward: true) }
             }
             .buttonStyle(.plain)
             .labelStyle(.iconOnly)
@@ -151,6 +164,23 @@ private struct TransportView: View {
         }
         .monospacedDigit()
         .padding(.horizontal, 16)
+    }
+
+    private func actionButton(forward: Bool) -> some View {
+        let track = editor.actionTrack
+        let target = forward ? track.moment(after: editor.playhead) : track.moment(before: editor.playhead)
+        let name = forward ? "Next Action" : "Previous Action"
+        return Button { editor.jumpToAction(forward: forward) } label: {
+            HStack(spacing: 1) {
+                if !forward { Image(systemName: "chevron.left") }
+                Image(systemName: "bolt.fill")
+                if forward { Image(systemName: "chevron.right") }
+            }
+            .contentShape(.rect)
+        }
+        .disabled(target == nil)
+        .help("\(name) (\(forward ? "⌥→" : "⌥←"))")
+        .accessibilityLabel(name)
     }
 }
 

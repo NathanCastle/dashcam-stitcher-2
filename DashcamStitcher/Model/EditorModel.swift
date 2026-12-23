@@ -31,6 +31,7 @@ final class EditorModel {
     let player = AVPlayer()
     let thumbnails: ThumbnailLoader
     let transcript: TranscriptModel
+    let action: ActionModel
     @ObservationIgnored var undoManager: UndoManager?
 
     private let store: ClipStore
@@ -52,6 +53,7 @@ final class EditorModel {
         store = ClipStore()
         thumbnails = ThumbnailLoader(store: store)
         transcript = TranscriptModel(store: store)
+        action = ActionModel(store: store)
         colorMeter = ColorMeter(store: store)
         player.actionAtItemEnd = .pause
         player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
@@ -139,6 +141,7 @@ final class EditorModel {
         save?.cancel()
         try? FileManager.default.removeItem(at: Self.file)
         transcript.clear()
+        action.clear()
         levels = [:]
         measuredMoments = []
     }
@@ -389,6 +392,15 @@ final class EditorModel {
         let edges = project.segments.indices.map(project.start(ofSegmentAt:)) + [project.frameCount]
         let target = forward ? edges.first { $0 > playhead } : edges.last { $0 < playhead }
         if let target { move(to: target) }
+    }
+
+    /// Where the action is on the timeline.
+    var actionTrack: ActionTrack { action.track(for: project) }
+
+    /// Goes to the start of the next or previous rough or wet stretch.
+    func jumpToAction(forward: Bool) {
+        let track = actionTrack
+        if let target = forward ? track.moment(after: playhead) : track.moment(before: playhead) { move(to: target) }
     }
 
     private func setPlayhead(_ frame: Int) {

@@ -8,6 +8,7 @@ struct TimelineView: View {
     @State private var position = ScrollPosition(edge: .leading)
     @State private var visible = CGRect.zero
     @State private var zoomAtPinchStart: Double?
+    @AppStorage("showsAction") private var showsAction = true
 
     static let rulerHeight = 24.0
     static let headerHeight = 18.0
@@ -25,7 +26,11 @@ struct TimelineView: View {
                 ZStack(alignment: .topLeading) {
                     Ruler(scale: scale, visible: visibleFrames(scale))
                     segments(scale)
-                    Playhead(scale: scale)
+                    if showsAction {
+                        ActionStrip(scale: scale, visible: visibleFrames(scale))
+                            .offset(y: Self.rulerHeight + Self.headerHeight + lanesHeight + Self.stripGap)
+                    }
+                    Playhead(scale: scale, height: Self.rulerHeight + Self.headerHeight + lanesHeight + stripHeight)
                 }
                 .frame(width: width, alignment: .topLeading)
                 .contentShape(.rect)
@@ -38,7 +43,10 @@ struct TimelineView: View {
             .onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { visible = $1 }
             .background { PlaybackFollower(scale: scale, visible: visible, position: $position) }
         }
-        .frame(height: Self.rulerHeight + Self.headerHeight + laneHeight * Double(cameras.count) + 22)
+        .overlay(alignment: .bottomTrailing) {
+            if showsAction { ActionProgress().padding(.trailing, 12).padding(.bottom, 4) }
+        }
+        .frame(height: Self.rulerHeight + Self.headerHeight + lanesHeight + stripHeight + 22)
         .background(.background.secondary)
         .gesture(
             MagnifyGesture()
@@ -70,6 +78,9 @@ struct TimelineView: View {
 
     private var cameras: [Camera] { editor.plan.cameras }
     private var laneHeight: Double { Self.laneHeight(cameras: cameras.count) }
+    private var lanesHeight: Double { laneHeight * Double(cameras.count) }
+    private static let stripGap = 4.0
+    private var stripHeight: Double { showsAction ? ActionStrip.height + Self.stripGap : 0 }
 
     private var trackNames: some View {
         VStack(spacing: 0) {
@@ -81,6 +92,15 @@ struct TimelineView: View {
                     .foregroundStyle(.secondary)
                     .frame(height: laneHeight)
                     .accessibilityLabel(camera.name)
+            }
+            if showsAction {
+                Image(systemName: "bolt.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .frame(height: ActionStrip.height)
+                    .padding(.top, Self.stripGap)
+                    .help("Action: orange where the vehicle rocks, blue where there’s water")
+                    .accessibilityHidden(true)
             }
             Spacer(minLength: 0)
         }
@@ -231,16 +251,16 @@ private struct Ruler: View {
 
 private struct Playhead: View {
     let scale: Double
+    let height: Double
     @Environment(EditorModel.self) private var editor
 
     var body: some View {
-        let lanes = TimelineView.laneHeight(cameras: editor.plan.cameras.count) * Double(editor.plan.cameras.count)
         VStack(spacing: 0) {
             Image(systemName: "arrowtriangle.down.fill").font(.system(size: 11)).frame(height: 10)
             Rectangle().frame(width: 2)
         }
         .foregroundStyle(.primary)
-        .frame(width: 14, height: TimelineView.rulerHeight + TimelineView.headerHeight + lanes)
+        .frame(width: 14, height: height)
         .offset(x: Double(editor.playhead) * scale - 7)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

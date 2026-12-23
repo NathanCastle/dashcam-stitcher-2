@@ -44,6 +44,16 @@ To debug in VS Code, press F5. The “example footage” configuration opens `ex
   so it can't uncover something that was blurred.
 - **The transcript is made on the device** by Apple's `SpeechAnalyzer`, from one microphone per moment. It's saved in
   `Transcript.json` by clip, so each clip is only heard once, and lines are placed on the timeline as the edit changes.
+- **The action strip shows where the vehicle rocks, and where there's water.** It looks at one camera per moment, in the
+  background, and saves the results by clip in `Action.json`.
+  - The camera is fixed to the vehicle, so `MotionMeter` measures how much the picture turns and dips between frames with
+    Vision. Vision's horizon detector isn't used because it rarely finds one in the woods.
+  - Roads look much the same as rough ground, so only driving below about 15–25 mph counts. The speed comes from the GPS log
+    in Miofive files. Without one, road driving can show up as action.
+  - It shows changes in lean. A long, steady side slope doesn't show.
+  - `WaterSpotter` shows Apple's on-device model a picture every 5 seconds. It needs macOS 27 with Apple Intelligence; the
+    strip shows only movement without it. Mud and big rocks were tried too, but weren't reliable enough.
+  - Expect about 12 seconds of measuring and 30 of looking per minute of trail on an Apple silicon Mac. Road clips are skipped.
 - **Text, blurs and blocks belong to a segment.** `EffectCompositor` draws them, handles the stamp, and enhances
   colours. Without any of these, AVFoundation's own compositor is used.
 - **There is one edit at a time.** It saves itself and reopens at launch. There is no project library, because
@@ -71,5 +81,6 @@ swift test --package-path Packages/DashcamCore
 
 The media tests generate small clips, export them, and check the pixels. If `example_footage/` exists, they import it too.
 The speech test only checks anything on a Mac with the speech model installed.
+Set `SHOW_ACTION` to clips' paths, separated by colons, to print what the action strip would find in them.
 
 In a debug build without the sandbox (`ENABLE_APP_SANDBOX=NO`), `-openFootage <folder>` skips the file picker.
