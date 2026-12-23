@@ -13,7 +13,16 @@
             "options": { "cwd": "${workspaceFolder}" },
             "group": { "kind": "build", "isDefault": true },
             "presentation": { "reveal": "silent", "clear": true },
-            "problemMatcher": { "base": "$gcc", "fileLocation": "absolute" }
+            // Spelled out because "$gcc" only works while Microsoft's C/C++ extension is enabled.
+            "problemMatcher": {
+                "owner": "swift-build",
+                "source": "swift",
+                "fileLocation": "absolute",
+                "pattern": {
+                    "regexp": "^(/.+?):(\\d+):(\\d+):\\s+(?:fatal )?(warning|error|note):\\s+(.*)$",
+                    "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+                }
+            }
         },
         {
             "label": "Build app (no sandbox)",
@@ -29,7 +38,15 @@
             "options": { "cwd": "${workspaceFolder}" },
             "group": "build",
             "presentation": { "reveal": "silent", "clear": true },
-            "problemMatcher": { "base": "$gcc", "fileLocation": "absolute" }
+            "problemMatcher": {
+                "owner": "swift-build",
+                "source": "swift",
+                "fileLocation": "absolute",
+                "pattern": {
+                    "regexp": "^(/.+?):(\\d+):(\\d+):\\s+(?:fatal )?(warning|error|note):\\s+(.*)$",
+                    "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+                }
+            }
         },
         {
             "label": "Run tests",
@@ -38,7 +55,15 @@
             "args": ["test", "--package-path", "Packages/DashcamCore"],
             "options": { "cwd": "${workspaceFolder}" },
             "group": { "kind": "test", "isDefault": true },
-            "problemMatcher": { "base": "$gcc", "fileLocation": "absolute" }
+            "problemMatcher": {
+                "owner": "swift-build",
+                "source": "swift",
+                "fileLocation": "absolute",
+                "pattern": {
+                    "regexp": "^(/.+?):(\\d+):(\\d+):\\s+(?:fatal )?(warning|error|note):\\s+(.*)$",
+                    "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+                }
+            }
         }
     ]
 }
