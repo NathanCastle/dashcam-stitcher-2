@@ -121,6 +121,10 @@ struct EditorCommands: Commands {
                 get: { editor.project.enhancement.isOn }, set: { _ in editor.toggleEnhancement() }))
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(editor.project.isEmpty)
+            Toggle("Straighten Lines", isOn: Binding(
+                get: { editor.project.straightening.isOn }, set: { _ in editor.toggleStraightening() }))
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(!editor.project.canStraighten)
             Divider()
             Group {
                 Toggle("Blur Time, Location and Logo", isOn: stampRemoval(.blur))

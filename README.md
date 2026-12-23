@@ -40,6 +40,11 @@ To debug in VS Code, press F5. The “example footage” configuration opens `ex
 - **Enhance grades each camera once per drive.** `ColorMeter` measures a few stills across the drive and `ColorGrade`
   turns the levels into one colour table, so the picture never pulses. Dark footage gets a gentler version, which hasn't
   been tried on real night footage. Timeline stills keep their original colours.
+- **Straighten undoes the lens's fisheye bend** in the whole video. `Lens` treats it as an ideal fisheye, which needs one
+  number per camera: 122° across for the S1's front camera and 97° for the rear, fitted to long edges in frames from many
+  clips. Other dashcams' lenses aren't known, so the control is hidden for them. Straightening loses some of the sides and
+  stretches what's near them; a lower strength does less of both. The stamp is blurred before straightening, and cropping
+  takes the largest straightened part without it. Timeline stills stay as they were.
 - **Apply to Rest copies cameras, mini view and sound** to every later segment. Hiding and annotations stay as they were,
   so it can't uncover something that was blurred.
 - **The transcript is made on the device** by Apple's `SpeechAnalyzer`, from one microphone per moment. It's saved in
@@ -54,8 +59,8 @@ To debug in VS Code, press F5. The “example footage” configuration opens `ex
   - `WaterSpotter` shows Apple's on-device model a picture every 5 seconds. It needs macOS 27 with Apple Intelligence; the
     strip shows only movement without it. Mud and big rocks were tried too, but weren't reliable enough.
   - Expect about 12 seconds of measuring and 30 of looking per minute of trail on an Apple silicon Mac. Road clips are skipped.
-- **Text, blurs and blocks belong to a segment.** `EffectCompositor` draws them, handles the stamp, and enhances
-  colours. Without any of these, AVFoundation's own compositor is used.
+- **Text, blurs and blocks belong to a segment.** `EffectCompositor` draws them, handles the stamp, enhances colours
+  and straightens. Without any of these, AVFoundation's own compositor is used.
 - **There is one edit at a time.** It saves itself and reopens at launch. There is no project library, because
   dashcams overwrite old footage.
 

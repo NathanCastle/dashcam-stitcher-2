@@ -23,6 +23,8 @@ public struct RenderPlan: Hashable, Sendable {
         public let crops: [Camera: Region]
         /// How much to enhance the colours. 0 leaves them alone.
         public let enhancement: Double
+        /// How much to straighten each camera's picture. Only has cameras that are showing and need it.
+        public let lenses: [Camera: Lens]
         public let annotations: [Annotation]
 
         public var outputEnd: Int { outputStart + frameCount }
@@ -64,7 +66,11 @@ public struct RenderPlan: Hashable, Sendable {
                 guard let picture = settings.picture(available: cameras, cameras: projectCameras) else { break }
                 var stampBlurs: [Camera: Region] = [:]
                 var crops: [Camera: Region] = [:]
+                var lenses: [Camera: Lens] = [:]
                 for camera in [picture.fullscreen, picture.mini].compactMap(\.self) {
+                    if project.straightening.isOn {
+                        lenses[camera] = project.lens(of: camera, in: moment)?.scaled(by: project.straightening.strength)
+                    }
                     let stamp = project.stampRegion(for: camera, in: moment)
                     switch project.stampRemoval.method {
                     case .off: break
@@ -86,6 +92,7 @@ public struct RenderPlan: Hashable, Sendable {
                     stampBlurs: stampBlurs,
                     crops: crops,
                     enhancement: project.enhancement.isOn ? project.enhancement.strength : 0,
+                    lenses: lenses,
                     annotations: settings.annotations))
                 consumed += count
                 output += count

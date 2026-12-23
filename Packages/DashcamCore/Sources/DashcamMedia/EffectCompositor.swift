@@ -25,12 +25,55 @@ struct ColorCube: Sendable {
     }
 }
 
+/// Straightens a picture that's already in place. It only moves things outwards from the lens's middle, where the
+/// size stays the same.
+struct LensWarp: Sendable {
+    /// Compiled when first used, because packages can't build Core Image kernels ahead of time.
+    private static let kernel = try? CIKernel.kernels(withMetalString: """
+        #include <CoreImage/CoreImage.h>
+        using namespace metal;
+        [[stitchable]] float2 straighten(float2 middle, float bend, coreimage::destination output) {
+            float2 offset = output.coord() - middle;
+            float slope = length(offset) * bend;
+            return middle + offset * (slope > 0.0001 ? atan(slope) / slope : 1.0);
+        }
+        """).first as? CIWarpKernel
+
+    /// In output pixels from the top left.
+    let middle: CGPoint
+    /// Radians per output pixel at the middle.
+    let bend: Double
+    /// Where the whole picture is before straightening, including the parts that end up outside the frame.
+    let picture: CGRect
+
+    /// Shows a straightened picture in `frame`, both measured from the bottom left.
+    func apply(to image: CIImage, frame: CGRect, height: Double) -> CIImage {
+        let source = image.extent
+        // Sources are never further from the middle than where they end up.
+        let area = frame.union(CGRect(x: middle.x, y: height - middle.y, width: 0, height: 0))
+        return Self.kernel?.apply(
+            extent: frame, roiCallback: { _, _ in area.insetBy(dx: -2, dy: -2).intersection(source) },
+            image: image.clampedToExtent(), arguments: [CIVector(x: middle.x, y: height - middle.y), bend])
+            ?? image.cropped(to: frame)
+    }
+
+    /// Core Image takes a picture from this kernel to cover everything, even once cropped, so putting it over another
+    /// the usual way hides the other one completely. A mask doesn't have that problem.
+    static func layer(_ image: CIImage, in frame: CGRect, over background: CIImage) -> CIImage {
+        image.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: background,
+            kCIInputMaskImageKey: CIImage(color: .white).cropped(to: frame),
+        ])
+    }
+}
+
 /// What `EffectCompositor` draws for one slice. Rectangles are in output pixels from the top left.
 final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol, Sendable {
     struct Picture: Sendable {
         let trackID: CMPersistentTrackID
         let transform: CGAffineTransform
         let frame: CGRect
+        let lens: LensWarp?
         let blur: CGRect?
         let colors: ColorCube?
     }
@@ -86,7 +129,9 @@ final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
         for picture in instruction.pictures {
             guard let source = request.sourceFrame(byTrackID: picture.trackID) else { continue }
             colorSpace = colorSpace ?? CVBufferCopyAttachment(source, kCVImageBufferCGColorSpaceKey, nil)
-            image = draw(source, as: picture, height: bounds.height).composited(over: image)
+            let placed = draw(source, as: picture, height: bounds.height)
+            image = picture.lens == nil
+                ? placed.composited(over: image) : LensWarp.layer(placed, in: placed.extent, over: image)
         }
         for annotation in instruction.annotations {
             switch annotation {
@@ -116,11 +161,13 @@ final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
             .concatenating(.init(scaleX: 1, y: -1))
             .concatenating(.init(translationX: 0, y: height))
         let frame = picture.frame.flipped(in: height).roundedToPixels
+        // Straightening comes last, so it needs the whole picture until then.
+        let area = picture.lens?.picture.flipped(in: height).roundedToPixels ?? frame
         // Extending the edges first keeps the outermost pixels solid.
-        var placed = raw.clampedToExtent().transformed(by: transform, highQualityDownsample: true).cropped(to: frame)
+        var placed = raw.clampedToExtent().transformed(by: transform, highQualityDownsample: true).cropped(to: area)
         if let colors = picture.colors { placed = colors.apply(to: placed) }
-        guard let area = picture.blur else { return placed }
-        return blur(area.flipped(in: height), of: placed, strength: frame.height)
+        if let stamp = picture.blur { placed = blur(stamp.flipped(in: height), of: placed, strength: area.height) }
+        return picture.lens?.apply(to: placed, frame: frame, height: height) ?? placed
     }
 
     /// Strong enough that a stamp's letters, about 3% of the picture's height, leave no shapes behind.

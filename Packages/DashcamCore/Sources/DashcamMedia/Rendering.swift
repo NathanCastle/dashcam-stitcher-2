@@ -107,7 +107,7 @@ public struct Rendering: Sendable {
     public func videoComposition(plan: RenderPlan, renderSize: CGSize) -> AVVideoComposition {
         // AVFoundation's own compositor can only lay pictures out, but it's the quickest at that.
         let needsEffects = plan.slices.contains {
-            !$0.stampBlurs.isEmpty || !$0.crops.isEmpty || !$0.annotations.isEmpty
+            !$0.stampBlurs.isEmpty || !$0.crops.isEmpty || !$0.lenses.isEmpty || !$0.annotations.isEmpty
                 || ($0.enhancement > 0 && !levels.isEmpty)
         }
         let instructions: [any AVVideoCompositionInstructionProtocol] =
@@ -120,12 +120,28 @@ public struct Rendering: Sendable {
             frameDuration: Self.time(1), instructions: instructions, renderSize: renderSize))
     }
 
-    /// Where a camera's picture is when it fills the frame, as fractions. Smaller than the frame if it isn't 16:9.
-    public func pictureFrame(of camera: Camera, momentIndex: Int) -> CGRect {
-        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
-        guard let clip = clips[momentIndex]?[camera] else { return whole }
+    /// Where a stamp's region shows in the frame, as fractions. Straightened regions have curved edges, so this is the
+    /// rectangle around one.
+    public func stampFrame(_ region: Region, in slice: RenderPlan.Slice) -> CGRect {
+        let camera = slice.fullscreen
         let wide = CGRect(x: 0, y: 0, width: 16, height: 9)
-        let rect = Self.fit(clip, in: wide).rect
+        guard let clip = clips[slice.momentIndex]?[camera] else { return region.rect(in: CGRect(x: 0, y: 0, width: 1, height: 1)) }
+        let fitted = Self.fit(clip, in: wide, crop: slice.crops[camera], lens: slice.lenses[camera])
+        var rect = region.rect(in: fitted.warp?.picture ?? fitted.rect)
+        if let warp = fitted.warp, let lens = slice.lenses[camera] {
+            let half = warp.picture.width / 2
+            let points = stride(from: 0.0, through: 1, by: 0.05).flatMap { step in
+                let (x, y) = (rect.minX + step * rect.width, rect.minY + step * rect.height)
+                return [
+                    CGPoint(x: x, y: rect.minY), CGPoint(x: x, y: rect.maxY),
+                    CGPoint(x: rect.minX, y: y), CGPoint(x: rect.maxX, y: y),
+                ]
+            }.map { lens.straightened(CGPoint(x: ($0.x - warp.middle.x) / half, y: ($0.y - warp.middle.y) / half)) }
+            let (x, y) = (points.map(\.x), points.map(\.y))
+            rect = CGRect(
+                x: warp.middle.x + (x.min() ?? 0) * half, y: warp.middle.y + (y.min() ?? 0) * half,
+                width: ((x.max() ?? 0) - (x.min() ?? 0)) * half, height: ((y.max() ?? 0) - (y.min() ?? 0)) * half)
+        }
         return CGRect(x: rect.minX / 16, y: rect.minY / 9, width: rect.width / 16, height: rect.height / 9)
     }
 
@@ -165,10 +181,11 @@ public struct Rendering: Sendable {
                 timeRange: CMTimeRange(start: Self.time(slice.outputStart), duration: Self.time(slice.frameCount)),
                 pictures: pictures.compactMap { camera, rect in
                     guard let clip = clips[slice.momentIndex]?[camera] else { return nil }
-                    let fitted = Self.fit(clip, in: rect, crop: slice.crops[camera])
+                    let fitted = Self.fit(clip, in: rect, crop: slice.crops[camera], lens: slice.lenses[camera])
                     return .init(
                         trackID: Self.videoTrackID(camera), transform: fitted.transform, frame: fitted.rect,
-                        blur: slice.stampBlurs[camera].map { $0.rect(in: fitted.rect) },
+                        lens: fitted.warp,
+                        blur: slice.stampBlurs[camera].map { $0.rect(in: fitted.warp?.picture ?? fitted.rect) },
                         colors: cube(for: camera, in: slice))
                 },
                 annotations: slice.annotations.compactMap { annotation in
@@ -193,10 +210,20 @@ public struct Rendering: Sendable {
     /// Centres a clip's picture, or the part of it to keep, in a rectangle, as large as fits.
     /// The transform places the whole picture, so whatever is outside the returned rectangle must be cut off.
     private static func fit(
-        _ clip: ClipStore.LoadedClip, in rect: CGRect, crop: Region? = nil
-    ) -> (transform: CGAffineTransform, rect: CGRect) {
+        _ clip: ClipStore.LoadedClip, in rect: CGRect, crop: Region? = nil, lens: Lens? = nil
+    ) -> (transform: CGAffineTransform, rect: CGRect, warp: LensWarp?) {
         let whole = CGRect(origin: .zero, size: clip.naturalSize).applying(clip.transform)
-        let picture = crop?.rect(in: whole) ?? whole
+        var picture = crop?.rect(in: whole) ?? whole
+        let half = whole.width / 2
+        let window = lens?.largestWindow(in: CGRect(
+            x: (picture.minX - whole.midX) / half, y: (picture.minY - whole.midY) / half,
+            width: picture.width / half, height: picture.height / half))
+        // Straightening keeps the size at the middle, so the rest is the same as showing this part of the picture.
+        if let window {
+            picture = CGRect(
+                x: whole.midX + window.minX * half, y: whole.midY + window.minY * half,
+                width: window.width * half, height: window.height * half)
+        }
         let scale = min(rect.width / picture.width, rect.height / picture.height)
         let size = CGSize(width: picture.width * scale, height: picture.height * scale)
         let fitted = CGRect(origin: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), size: size)
@@ -204,7 +231,11 @@ public struct Rendering: Sendable {
             .concatenating(.init(translationX: -picture.minX, y: -picture.minY))
             .concatenating(.init(scaleX: scale, y: scale))
             .concatenating(.init(translationX: fitted.minX, y: fitted.minY))
-        return (transform, fitted)
+        guard let lens, window != nil else { return (transform, fitted, nil) }
+        let placed = CGRect(origin: .zero, size: clip.naturalSize).applying(transform)
+        let warp = LensWarp(
+            middle: CGPoint(x: placed.midX, y: placed.midY), bend: lens.halfAngle / (placed.width / 2), picture: placed)
+        return (transform, fitted, warp)
     }
 
     private func layer(

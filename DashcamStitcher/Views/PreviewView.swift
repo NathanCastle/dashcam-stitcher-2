@@ -39,8 +39,12 @@ private struct StampHandle: View {
         if let region = slice.stampBlurs[slice.fullscreen] {
             GeometryReader { geometry in
                 let size = geometry.size
-                let picture = editor.rendering?.pictureFrame(of: slice.fullscreen, momentIndex: slice.momentIndex)
-                    ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+                let shown = editor.rendering?.stampFrame(region, in: slice)
+                    ?? CGRect(x: region.x, y: region.y, width: region.width, height: region.height)
+                // The picture that would put the region there. Straightening makes this different for each region.
+                let (width, height) = (shown.width / region.width, shown.height / region.height)
+                let picture = CGRect(
+                    x: shown.minX - region.x * width, y: shown.minY - region.y * height, width: width, height: height)
                 RegionHandle(
                     name: "Stamp Blur", region: region,
                     frame: CGRect(

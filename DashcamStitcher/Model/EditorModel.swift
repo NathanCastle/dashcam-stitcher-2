@@ -292,6 +292,17 @@ final class EditorModel {
         preview { $0.enhancement.strength = strength }
     }
 
+    // MARK: Lens
+
+    func toggleStraightening() {
+        edit(project.straightening.isOn ? "Turn Off Straighten" : "Straighten") { $0.straightening.isOn.toggle() }
+    }
+
+    /// Call `keepDraft` when the slider is let go.
+    func dragStraightening(to strength: Double) {
+        preview { $0.straightening.strength = strength }
+    }
+
     // MARK: Blurs, blocks and text
 
     func setStampRemoval(_ method: StampRemoval.Method) {

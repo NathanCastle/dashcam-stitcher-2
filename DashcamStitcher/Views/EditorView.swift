@@ -7,6 +7,8 @@ struct EditorView: View {
     @State private var isAddingFootage = false
     @State private var isConfirmingStartOver = false
     @State private var zoom = 0.0
+    /// Whether the toolbar has to be tighter for Export to fit.
+    @State private var isNarrow = false
     @AppStorage("showsTranscript") private var showsTranscript = true
     @AppStorage("showsAction") private var showsAction = true
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -39,6 +41,7 @@ struct EditorView: View {
             SegmentBar(zoom: $zoom)
             TimelineView(zoom: $zoom)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 1020 } action: { isNarrow = $0 }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button("Add Footage", systemImage: "plus") { isAddingFootage = true }
@@ -49,7 +52,10 @@ struct EditorView: View {
             #if os(macOS)
             ToolbarSpacer(.flexible)
             #endif
-            ToolbarItem(placement: .primaryAction) { EnhanceControl() }
+            ToolbarItem(placement: .primaryAction) { EnhanceControl(isCompact: isNarrow) }
+            if editor.project.canStraighten {
+                ToolbarItem(placement: .primaryAction) { StraightenControl(isCompact: isNarrow) }
+            }
             ToolbarItem(placement: .primaryAction) {
                 StampPicker()
             }

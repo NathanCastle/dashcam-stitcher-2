@@ -161,11 +161,12 @@ public struct Project: Codable, Hashable, Sendable {
     public private(set) var segments: [Segment] = []
     public var stampRemoval = StampRemoval()
     public var enhancement = Enhancement()
+    public var straightening = Straightening()
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case roots, moments, segments, enhancement
+        case roots, moments, segments, enhancement, straightening
         /// Named before cropping was an option.
         case stampRemoval = "stampBlur"
     }
@@ -234,12 +235,25 @@ public struct Project: Codable, Hashable, Sendable {
 
     /// Where a camera's stamp is in its picture.
     public func stampRegion(for camera: Camera, in moment: Moment) -> Region? {
+        filename(of: camera, in: moment).map { stampRemoval.region(for: camera, filename: $0) }
+    }
+
+    /// The lens a camera's picture was taken with, if it's one this app knows.
+    public func lens(of camera: Camera, in moment: Moment) -> Lens? {
+        filename(of: camera, in: moment).flatMap { Lens.known(for: camera, filename: $0) }
+    }
+
+    /// Whether straightening would change any of the footage.
+    public var canStraighten: Bool {
+        moments.contains { moment in moment.clips.keys.contains { lens(of: $0, in: moment) != nil } }
+    }
+
+    private func filename(of camera: Camera, in moment: Moment) -> String? {
         guard let location = moment.clips[camera]?.location else { return nil }
         // A clip opened by itself has no path, but its root has the file's name.
-        let name = location.path.isEmpty
+        return location.path.isEmpty
             ? roots.first { $0.id == location.rootID }?.name ?? ""
             : location.path.split(separator: "/").last.map(String.init) ?? ""
-        return stampRemoval.region(for: camera, filename: name)
     }
 
     private func captureDate(sourceFrame: Int) -> Date? {
