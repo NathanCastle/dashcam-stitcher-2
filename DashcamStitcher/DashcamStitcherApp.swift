@@ -1,3 +1,4 @@
+import DashcamCore
 import SwiftUI
 
 @main
@@ -61,17 +62,40 @@ struct RootView: View {
 
 struct EditorCommands: Commands {
     let editor: EditorModel
+    @AppStorage("showsTranscript") private var showsTranscript = true
 
     /// Menu shortcuts come before text fields, so ones without ⌘ are off while typing.
     private func plain(_ key: KeyEquivalent, modifiers: EventModifiers = []) -> KeyboardShortcut? {
-        editor.editingTextID == nil ? KeyboardShortcut(key, modifiers: modifiers) : nil
+        editor.editingTextID == nil && !editor.isSearching ? KeyboardShortcut(key, modifiers: modifiers) : nil
+    }
+
+    private func stampRemoval(_ method: StampRemoval.Method) -> Binding<Bool> {
+        Binding(
+            get: { editor.project.stampRemoval.method == method },
+            set: { editor.setStampRemoval($0 ? method : .off) })
     }
 
     var body: some Commands {
+        CommandGroup(after: .textEditing) {
+            Button("Find in Transcript") {
+                showsTranscript = true
+                editor.transcript.wantsSearch = true
+            }
+            .keyboardShortcut("f")
+            .disabled(editor.project.isEmpty || editor.transcript.status == .unsupported)
+        }
+        CommandGroup(before: .toolbar) {
+            Toggle("Show Transcript", isOn: $showsTranscript)
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(editor.project.isEmpty || editor.transcript.status == .unsupported)
+        }
         CommandMenu("Segment") {
             Button("Split at Playhead") { editor.split() }
                 .keyboardShortcut("b")
                 .disabled(!editor.canSplit)
+            Button("Merge at Nearest Split") { editor.merge() }
+                .keyboardShortcut("j")
+                .disabled(!editor.canMerge)
             Button("Duplicate") { editor.duplicate() }
                 .keyboardShortcut("d")
                 .disabled(editor.currentSegment == nil)
@@ -80,17 +104,27 @@ struct EditorCommands: Commands {
             }
             .keyboardShortcut("h", modifiers: [.command, .shift])
             .disabled(editor.currentSegment == nil)
+            Button("Apply Cameras and Sound to Later Segments") { editor.applySettingsToLater() }
+                .disabled(!editor.canApplySettingsToLater)
             Button("Delete") { editor.deleteSegment() }
                 .keyboardShortcut(plain(.delete))
                 .disabled(editor.project.segments.count < 2)
         }
         CommandMenu("Annotate") {
-            Toggle("Blur Time, Location and Logo", isOn: Binding(
-                get: { editor.project.stampBlur.isOn }, set: { _ in editor.toggleStampBlur() }))
-                .keyboardShortcut("b", modifiers: [.command, .shift])
+            Toggle("Enhance Colors", isOn: Binding(
+                get: { editor.project.enhancement.isOn }, set: { _ in editor.toggleEnhancement() }))
+                .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(editor.project.isEmpty)
+            Divider()
+            Group {
+                Toggle("Blur Time, Location and Logo", isOn: stampRemoval(.blur))
+                    .keyboardShortcut("b", modifiers: [.command, .shift])
+                Toggle("Crop Out Time, Location and Logo", isOn: stampRemoval(.crop))
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+            }
+            .disabled(editor.project.isEmpty)
             Button("Reset Blur Position") { editor.resetStampBlur() }
-                .disabled(editor.project.stampBlur.adjusted.isEmpty)
+                .disabled(editor.project.stampRemoval.method != .blur || editor.project.stampRemoval.adjusted.isEmpty)
             Divider()
             Group {
                 Button("Add Text") { editor.addAnnotation(.text("Text")) }

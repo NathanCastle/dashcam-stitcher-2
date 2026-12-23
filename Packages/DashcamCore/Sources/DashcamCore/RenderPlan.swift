@@ -19,6 +19,10 @@ public struct RenderPlan: Hashable, Sendable {
         public let audio: Camera?
         /// The part of each camera's picture to blur. Only has cameras that are showing.
         public let stampBlurs: [Camera: Region]
+        /// The part of each camera's picture to keep, when the stamp is cropped out. Only has cameras that are showing.
+        public let crops: [Camera: Region]
+        /// How much to enhance the colours. 0 leaves them alone.
+        public let enhancement: Double
         public let annotations: [Annotation]
 
         public var outputEnd: Int { outputStart + frameCount }
@@ -59,9 +63,13 @@ public struct RenderPlan: Hashable, Sendable {
                 let cameras = Set(available.keys)
                 guard let picture = settings.picture(available: cameras, cameras: projectCameras) else { break }
                 var stampBlurs: [Camera: Region] = [:]
-                if project.stampBlur.isOn {
-                    for camera in [picture.fullscreen, picture.mini].compactMap(\.self) {
-                        stampBlurs[camera] = project.stampRegion(for: camera, in: moment)
+                var crops: [Camera: Region] = [:]
+                for camera in [picture.fullscreen, picture.mini].compactMap(\.self) {
+                    let stamp = project.stampRegion(for: camera, in: moment)
+                    switch project.stampRemoval.method {
+                    case .off: break
+                    case .blur: stampBlurs[camera] = stamp
+                    case .crop: crops[camera] = stamp?.largestCropAvoiding
                     }
                 }
                 slices.append(Slice(
@@ -76,6 +84,8 @@ public struct RenderPlan: Hashable, Sendable {
                     miniCamera: picture.mini,
                     audio: Self.audio(for: settings.audio, in: moment),
                     stampBlurs: stampBlurs,
+                    crops: crops,
+                    enhancement: project.enhancement.isOn ? project.enhancement.strength : 0,
                     annotations: settings.annotations))
                 consumed += count
                 output += count

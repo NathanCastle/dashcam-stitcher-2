@@ -33,6 +33,20 @@ public struct Region: Codable, Hashable, Sendable {
         let (minY, maxY) = edges(y, height, movesLow: top, by: dy)
         return Region(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
+
+    /// The largest part of the picture that leaves this region out and keeps the picture's shape.
+    var largestCropAvoiding: Region {
+        let above = y, below = 1 - y - height, left = x, right = 1 - x - width
+        // Equal fractions of both sides keep the shape.
+        let size = max(above, below, left, right)
+        let middle = (1 - size) / 2
+        return switch size {
+        case above: Region(x: middle, y: 0, width: size, height: size)
+        case below: Region(x: middle, y: 1 - size, width: size, height: size)
+        case left: Region(x: 0, y: middle, width: size, height: size)
+        default: Region(x: 1 - size, y: middle, width: size, height: size)
+        }
+    }
 }
 
 /// Something drawn over the finished picture for the length of a segment.
@@ -56,15 +70,39 @@ public struct Annotation: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// Blurs the time, place and logo that the dashcam burns into its footage, throughout the video.
+/// Hides the time, place and logo that the dashcam burns into its footage, throughout the video.
 ///
-/// Regions are fractions of each camera's own picture, so the blur follows that picture into the mini view.
-public struct StampBlur: Codable, Hashable, Sendable {
-    public var isOn = false
-    /// Regions the user has adjusted. Other cameras use the usual place for their footage.
+/// Regions are fractions of each camera's own picture, so they follow that picture into the mini view.
+public struct StampRemoval: Codable, Hashable, Sendable {
+    public enum Method: String, CaseIterable, Codable, Hashable, Sendable {
+        /// Leaves the stamp showing.
+        case off
+        case blur
+        /// Enlarges each picture until the stamp is outside the frame.
+        case crop
+    }
+
+    public var method = Method.off
+    /// Where the user has moved the stamp's region to. Other cameras use the usual place for their footage.
     public var adjusted: [Camera: Region] = [:]
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case method, adjusted, isOn }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        adjusted = try values.decode([Camera: Region].self, forKey: .adjusted)
+        // Edits saved before cropping existed only say whether the blur is on.
+        method = try values.decodeIfPresent(Method.self, forKey: .method)
+            ?? (values.decode(Bool.self, forKey: .isOn) ? .blur : .off)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(method, forKey: .method)
+        try values.encode(adjusted, forKey: .adjusted)
+    }
 
     public func region(for camera: Camera, filename: String) -> Region {
         adjusted[camera] ?? Self.usualRegion(for: camera, filename: filename)
@@ -90,7 +128,7 @@ extension KeyedDecodingContainer {
         try decodeIfPresent(type, forKey: key) ?? []
     }
 
-    func decode(_ type: StampBlur.Type, forKey key: Key) throws -> StampBlur {
-        try decodeIfPresent(type, forKey: key) ?? StampBlur()
+    func decode(_ type: StampRemoval.Type, forKey key: Key) throws -> StampRemoval {
+        try decodeIfPresent(type, forKey: key) ?? StampRemoval()
     }
 }

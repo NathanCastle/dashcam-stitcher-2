@@ -48,11 +48,12 @@ private struct StampHandle: View {
                         width: picture.width * size.width, height: picture.height * size.height),
                     onChange: { editor.dragStampBlur(of: slice.fullscreen, to: $0) },
                     onEnd: { editor.keepDraft("Move Stamp Blur") },
-                    onRemove: { editor.toggleStampBlur() })
+                    onRemove: { editor.setStampRemoval(.off) })
                     .contextMenu {
                         Button("Reset Position") { editor.resetStampBlur() }
-                            .disabled(editor.project.stampBlur.adjusted.isEmpty)
-                        Button("Turn Off") { editor.toggleStampBlur() }
+                            .disabled(editor.project.stampRemoval.adjusted.isEmpty)
+                        Button("Crop Instead") { editor.setStampRemoval(.crop) }
+                        Button("Turn Off") { editor.setStampRemoval(.off) }
                     }
             }
         }

@@ -25,7 +25,7 @@ struct ExportButton: View {
                     .labelStyle(.titleAndIcon)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut("e")
-                    .disabled(editor.rendering == nil || editor.plan.frameCount == 0)
+                    .disabled(editor.rendering == nil || editor.plan.frameCount == 0 || editor.isMeasuringColor)
             }
         }
         .popover(isPresented: $isShowingStatus, arrowEdge: .bottom) { ExportStatus().padding(16).frame(width: 300) }

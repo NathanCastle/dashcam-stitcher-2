@@ -159,9 +159,16 @@ public struct Project: Codable, Hashable, Sendable {
     /// Append-only, so segments' source positions stay valid when footage is added.
     public private(set) var moments: [Moment] = []
     public private(set) var segments: [Segment] = []
-    public var stampBlur = StampBlur()
+    public var stampRemoval = StampRemoval()
+    public var enhancement = Enhancement()
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case roots, moments, segments, enhancement
+        /// Named before cropping was an option.
+        case stampRemoval = "stampBlur"
+    }
 
     public var isEmpty: Bool { segments.isEmpty }
     /// Every camera with footage, in display order.
@@ -232,7 +239,7 @@ public struct Project: Codable, Hashable, Sendable {
         let name = location.path.isEmpty
             ? roots.first { $0.id == location.rootID }?.name ?? ""
             : location.path.split(separator: "/").last.map(String.init) ?? ""
-        return stampBlur.region(for: camera, filename: name)
+        return stampRemoval.region(for: camera, filename: name)
     }
 
     private func captureDate(sourceFrame: Int) -> Date? {
@@ -277,6 +284,49 @@ public struct Project: Codable, Hashable, Sendable {
         return second.id
     }
 
+    /// Whether a segment and the next one are a single recording that was split.
+    private func isSplit(after index: Int) -> Bool {
+        guard segments.indices.contains(index), segments.indices.contains(index + 1) else { return false }
+        let cut = segments[index + 1].sourceStart
+        guard segments[index].sourceStart + segments[index].frameCount == cut,
+              let before = moment(atSourceFrame: cut - 1), let after = moment(atSourceFrame: cut)
+        else { return false }
+        // Separate drives can be stored next to each other, but nobody split them.
+        let end = moments[before.index].start.addingTimeInterval(Frames.seconds(before.offset + 1))
+        let start = moments[after.index].start.addingTimeInterval(Frames.seconds(after.offset))
+        return start.timeIntervalSince(end) <= FootageLibrary.driveGapTolerance
+    }
+
+    /// The first of the two segments to merge: those at the closest removable cut on either side of the
+    /// segment under a timeline frame.
+    private func mergeIndex(near frame: Int) -> Int? {
+        guard let index = segmentIndex(at: frame) else { return nil }
+        let start = start(ofSegmentAt: index)
+        let toStart = frame - start, toEnd = start + segments[index].frameCount - frame
+        return (toStart <= toEnd ? [index - 1, index] : [index, index - 1]).first(where: isSplit)
+    }
+
+    public func canMerge(near frame: Int) -> Bool { mergeIndex(near: frame) != nil }
+
+    /// Undoes a split, even long after it was made. The segment under the frame decides the settings.
+    /// The other one's annotations are kept too, so merging never uncovers something that was blurred.
+    public mutating func merge(near frame: Int) {
+        guard let first = mergeIndex(near: frame), let current = segmentIndex(at: frame) else { return }
+        let other = current == first ? first + 1 : first
+        var merged = segments[current]
+        merged.sourceStart = segments[first].sourceStart
+        merged.frameCount = segments[first].frameCount + segments[first + 1].frameCount
+        // Splitting copies annotations, so most are in both. Copies that no longer match are both kept.
+        for var annotation in segments[other].settings.annotations
+        where !merged.settings.annotations.contains(annotation) {
+            if merged.settings.annotations.contains(where: { $0.id == annotation.id }) {
+                annotation = Annotation(kind: annotation.kind, region: annotation.region)
+            }
+            merged.settings.annotations.append(annotation)
+        }
+        segments.replaceSubrange(first...first + 1, with: [merged])
+    }
+
     /// Repeats a segment's footage right after it. The copy's settings are independent from then on.
     @discardableResult
     public mutating func duplicate(_ id: UUID) -> UUID? {
@@ -294,6 +344,24 @@ public struct Project: Codable, Hashable, Sendable {
     public mutating func update(_ id: UUID, _ change: (inout SegmentSettings) -> Void) {
         guard let index = segments.firstIndex(where: { $0.id == id }) else { return }
         change(&segments[index].settings)
+    }
+
+    /// Gives every later segment the same cameras, mini view and sound as this one. Hiding and annotations stay
+    /// as they are: they belong to particular footage, and replacing a blur could uncover something.
+    /// Returns how many segments changed.
+    @discardableResult
+    public mutating func applySettingsToLaterSegments(from id: UUID) -> Int {
+        guard let index = segments.firstIndex(where: { $0.id == id }) else { return 0 }
+        let source = segments[index].settings
+        var changed = 0
+        for later in segments.indices[(index + 1)...] {
+            var settings = source
+            settings.isHidden = segments[later].settings.isHidden
+            settings.annotations = segments[later].settings.annotations
+            if settings != segments[later].settings { changed += 1 }
+            segments[later].settings = settings
+        }
+        return changed
     }
 
     /// The time on the camera's clock at a timeline frame, as a UTC-based date to format with GMT.

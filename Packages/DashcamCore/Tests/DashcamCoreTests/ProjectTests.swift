@@ -168,3 +168,64 @@ private func project(_ moments: Moment...) -> Project {
     #expect(settings.audio == .camera(.b))
     #expect(settings.miniCamera(from: [.a, .b]) == .a)
 }
+
+@Test func mergingUndoesASplit() {
+    var project = project(moment(at: 0, a: 1800, b: 1800))
+    let original = project.segments[0]
+    #expect(!project.canMerge(near: 700))
+    project.split(at: 700)
+    // The playhead is still at the split, which is in the second part.
+    project.merge(near: 700)
+    #expect(project.segments.count == 1)
+    #expect(project.segments[0].sourceStart == original.sourceStart)
+    #expect(project.segments[0].frameCount == original.frameCount)
+    #expect(project.segments[0].settings == original.settings)
+}
+
+@Test func mergingUsesTheNearestSplitAndTheCurrentSettings() {
+    var project = project(moment(at: 0, a: 1800, b: 1800))
+    project.split(at: 600)
+    project.split(at: 1200)
+    let middle = project.segments[1].id
+    project.update(middle) { $0.fullscreen = .b }
+    var late = project
+    late.merge(near: 1100)
+    #expect(late.segments.map(\.frameCount) == [600, 1200])
+    #expect(late.segments[1].id == middle && late.segments[1].settings.fullscreen == .b)
+    project.merge(near: 700)
+    #expect(project.segments.map(\.frameCount) == [1200, 600])
+    #expect(project.segments[0].id == middle && project.segments[0].settings.fullscreen == .b)
+    // The start is nearer, but has nothing to merge with.
+    project.merge(near: 10)
+    #expect(project.segments.map(\.frameCount) == [1800])
+}
+
+@Test func onlyFootageThatCarriesOnCanMerge() {
+    // One drive over two clips, then another drive.
+    var project = project(
+        moment(at: 0, a: 1800, b: 1800), moment(at: 60, a: 1800, b: 1800), moment(at: 600, a: 900, b: 900))
+    #expect(!project.canMerge(near: 3600))
+    project.split(at: 1800) // Exactly between the clips
+    #expect(project.canMerge(near: 1800))
+    let first = project.segments[0].id
+    project.remove(project.segments[1].id)
+    #expect(!project.canMerge(near: 1800))
+    project.duplicate(first)
+    #expect(!project.canMerge(near: 1800))
+}
+
+@Test func mergingKeepsAnnotationsFromBothParts() {
+    var project = project(moment(at: 0, a: 1800, b: 1800))
+    let region = Region(x: 0.1, y: 0.1, width: 0.2, height: 0.2)
+    let shared = Annotation(kind: .block, region: region), moved = Annotation(kind: .blur, region: region)
+    project.update(project.segments[0].id) { $0.annotations = [shared, moved] }
+    project.split(at: 900)
+    let extra = Annotation(kind: .text("Hi"), region: region)
+    project.update(project.segments[0].id) { $0.annotations.append(extra) }
+    project.update(project.segments[1].id) { $0.annotations[1].region = region.moved(x: 0.3, y: 0) }
+    project.merge(near: 900)
+    let kept = project.segments[0].settings.annotations
+    #expect(kept.map(\.kind) == [.block, .blur, .blur, .text("Hi")])
+    #expect(kept[1].region != kept[2].region && kept[2].region == region)
+    #expect(Set(kept.map(\.id)).count == 4)
+}

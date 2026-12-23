@@ -35,6 +35,8 @@ public struct Rendering: Sendable {
     public nonisolated(unsafe) let asset: AVComposition
     /// Largest picture among the clips. Export renders at this size.
     public let fullSize: CGSize
+    /// Needed to enhance colours. Footage without any keeps its original ones.
+    public var levels: ColorMeter.Levels = [:]
     private let clips: [Int: [Camera: ClipStore.LoadedClip]]
     private let audioTrackIDs: Set<CMPersistentTrackID>
 
@@ -103,8 +105,11 @@ public struct Rendering: Sendable {
     // MARK: Layout
 
     public func videoComposition(plan: RenderPlan, renderSize: CGSize) -> AVVideoComposition {
-        // AVFoundation's own compositor can't blur or draw, but it's the quickest for everything else.
-        let needsEffects = plan.slices.contains { !$0.stampBlurs.isEmpty || !$0.annotations.isEmpty }
+        // AVFoundation's own compositor can only lay pictures out, but it's the quickest at that.
+        let needsEffects = plan.slices.contains {
+            !$0.stampBlurs.isEmpty || !$0.crops.isEmpty || !$0.annotations.isEmpty
+                || ($0.enhancement > 0 && !levels.isEmpty)
+        }
         let instructions: [any AVVideoCompositionInstructionProtocol] =
             needsEffects ? effectInstructions(plan: plan, renderSize: renderSize) : layerInstructions(plan: plan, renderSize: renderSize)
         return AVVideoComposition(configuration: .init(
@@ -144,6 +149,14 @@ public struct Rendering: Sendable {
         let frame = CGRect(origin: .zero, size: renderSize)
         // Segments that were split or duplicated often share their text.
         var labels: [Annotation: CGImage] = [:]
+        // Everything from one camera on one drive shares a grade.
+        var cubes: [ColorGrade: ColorCube] = [:]
+        func cube(for camera: Camera, in slice: RenderPlan.Slice) -> ColorCube? {
+            guard slice.enhancement > 0, let levels = levels[slice.momentIndex]?[camera] else { return nil }
+            let grade = ColorGrade(levels: levels, strength: slice.enhancement)
+            if cubes[grade] == nil { cubes[grade] = ColorCube(grade) }
+            return cubes[grade]
+        }
         return plan.slices.map { slice in
             // From back to front.
             var pictures: [(Camera, CGRect)] = [(slice.fullscreen, frame)]
@@ -152,10 +165,11 @@ public struct Rendering: Sendable {
                 timeRange: CMTimeRange(start: Self.time(slice.outputStart), duration: Self.time(slice.frameCount)),
                 pictures: pictures.compactMap { camera, rect in
                     guard let clip = clips[slice.momentIndex]?[camera] else { return nil }
-                    let fitted = Self.fit(clip, in: rect)
+                    let fitted = Self.fit(clip, in: rect, crop: slice.crops[camera])
                     return .init(
                         trackID: Self.videoTrackID(camera), transform: fitted.transform, frame: fitted.rect,
-                        blur: slice.stampBlurs[camera].map { $0.rect(in: fitted.rect) })
+                        blur: slice.stampBlurs[camera].map { $0.rect(in: fitted.rect) },
+                        colors: cube(for: camera, in: slice))
                 },
                 annotations: slice.annotations.compactMap { annotation in
                     let rect = annotation.region.rect(in: frame)
@@ -176,9 +190,13 @@ public struct Rendering: Sendable {
             width: mini.scale * frame.width, height: mini.scale * frame.height)
     }
 
-    /// Centres a clip's picture in a rectangle, as large as fits.
-    private static func fit(_ clip: ClipStore.LoadedClip, in rect: CGRect) -> (transform: CGAffineTransform, rect: CGRect) {
-        let picture = CGRect(origin: .zero, size: clip.naturalSize).applying(clip.transform)
+    /// Centres a clip's picture, or the part of it to keep, in a rectangle, as large as fits.
+    /// The transform places the whole picture, so whatever is outside the returned rectangle must be cut off.
+    private static func fit(
+        _ clip: ClipStore.LoadedClip, in rect: CGRect, crop: Region? = nil
+    ) -> (transform: CGAffineTransform, rect: CGRect) {
+        let whole = CGRect(origin: .zero, size: clip.naturalSize).applying(clip.transform)
+        let picture = crop?.rect(in: whole) ?? whole
         let scale = min(rect.width / picture.width, rect.height / picture.height)
         let size = CGSize(width: picture.width * scale, height: picture.height * scale)
         let fitted = CGRect(origin: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), size: size)

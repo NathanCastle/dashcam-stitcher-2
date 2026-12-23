@@ -32,6 +32,11 @@ struct SegmentBar: View {
                 .fixedSize()
                 .disabled(settings.isHidden)
 
+                ViewThatFits(in: .horizontal) {
+                    applyButton
+                    applyButton.labelStyle(.iconOnly)
+                }
+
                 Slider(value: $zoom, in: 0...1) {
                     Text("Zoom")
                 } minimumValueLabel: {
@@ -41,7 +46,7 @@ struct SegmentBar: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: 130)
+                .frame(minWidth: 70, maxWidth: 130)
                 .help("Zoom the timeline")
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -52,11 +57,21 @@ struct SegmentBar: View {
 
     private var cameras: [Camera] { editor.plan.cameras }
 
+    private var applyButton: some View {
+        Button("Apply to Rest", systemImage: "arrow.right.to.line") { editor.applySettingsToLater() }
+            .fixedSize()
+            .disabled(!editor.canApplySettingsToLater)
+            .help("Use this segment’s cameras, mini view and sound for every segment after it")
+    }
+
     private func editButtons(_ settings: SegmentSettings) -> some View {
         HStack(spacing: 6) {
             Button("Split", systemImage: "scissors") { editor.split() }
                 .disabled(!editor.canSplit)
                 .help("Split at the playhead (⌘B)")
+            Button("Merge", systemImage: "arrow.right.and.line.vertical.and.arrow.left") { editor.merge() }
+                .disabled(!editor.canMerge)
+                .help("Remove the split nearest the playhead, keeping this segment’s settings (⌘J)")
             Button("Duplicate", systemImage: "plus.square.on.square") { editor.duplicate() }
                 .help("Play this footage again, with its own settings (⌘D)")
             Button(settings.isHidden ? "Show" : "Hide", systemImage: settings.isHidden ? "eye" : "eye.slash") {

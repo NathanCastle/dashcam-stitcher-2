@@ -5,7 +5,7 @@ import Testing
 @testable import DashcamMedia
 
 /// Small solid-colour clips: camera A is red, camera B is blue.
-private struct Fixture {
+struct Fixture {
     let folder: URL
     let root: FootageRoot
     let store = ClipStore()
@@ -187,7 +187,7 @@ private func camera(in image: CGImage, x: Double, y: Double) throws -> Camera? {
 }
 
 /// The colour at a point of a frame, given as fractions.
-private func color(in image: CGImage, x: Double, y: Double) throws -> [Int] {
+func color(in image: CGImage, x: Double, y: Double) throws -> [Int] {
     var pixel = [UInt8](repeating: 0, count: 4)
     let context = try #require(CGContext(
         data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
@@ -240,6 +240,30 @@ private func color(in image: CGImage, x: Double, y: Double) throws -> [Int] {
     #expect(edge[0] > 60 && edge[2] > 60)
     let label = try stride(from: 0.32, to: 0.68, by: 0.005).map { try color(in: drawn[1], x: $0, y: 0.42) }
     #expect(label.contains { $0.allSatisfy { $0 > 180 } })
+}
+
+@Test func croppingStaysInsideTheMiniView() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    var project = try await fixture.project()
+    project.split(at: 60)
+    project.update(project.segments[1].id) {
+        $0.showsMini = true
+        $0.mini = MiniFrame(x: 0.3, y: 0.3, scale: 0.4)
+    }
+    project.stampRemoval.method = .crop
+    let (rendering, plan) = try await fixture.rendering(project)
+    let generator = AVAssetImageGenerator(asset: rendering.asset)
+    generator.videoComposition = rendering.videoComposition(plan: plan, renderSize: CGSize(width: 640, height: 360))
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    let image = try await generator.image(at: CMTime(seconds: 2.5, preferredTimescale: 600)).image
+    for (x, y) in [(0.31, 0.31), (0.69, 0.31), (0.31, 0.69), (0.69, 0.69)] {
+        #expect(try camera(in: image, x: x, y: y) == .b)
+    }
+    for (x, y) in [(0.28, 0.5), (0.72, 0.5), (0.5, 0.28), (0.5, 0.72), (0.02, 0.02), (0.98, 0.98)] {
+        #expect(try camera(in: image, x: x, y: y) == .a)
+    }
 }
 
 @Test func cancelledExportLeavesNothingBehind() async throws {
@@ -370,7 +394,9 @@ func sampleStampsAreUnreadable() async throws {
     }
 
     var blurred = project
-    blurred.stampBlur.isOn = true
+    blurred.stampRemoval.method = .blur
+    var cropped = project
+    cropped.stampRemoval.method = .crop
     for (second, right) in [(15.0, 0.28), (75, 0.56)] {
         let before = try await frame(project, second: second)
         let after = try await frame(blurred, second: second)
@@ -385,8 +411,16 @@ func sampleStampsAreUnreadable() async throws {
             let (old, new) = (try color(in: before, x: point, y: 0.12), try color(in: after, x: point, y: 0.12))
             #expect(zip(old, new).allSatisfy { abs($0 - $1) <= 25 }, "\(old) became \(new)")
         }
+        // Cropping shows the same picture, enlarged from the middle of the top edge.
+        let enlarged = try await frame(cropped, second: second)
+        let scale = try #require(RenderPlan(project: cropped).slices[second == 15 ? 0 : 1].crops[second == 15 ? .b : .a]).width
+        for point in stride(from: 0.05, to: 0.95, by: 0.1) {
+            let old = try color(in: before, x: 0.5 + (point - 0.5) * scale, y: 0.12 * scale)
+            let new = try color(in: enlarged, x: point, y: 0.12)
+            #expect(zip(old, new).allSatisfy { abs($0 - $1) <= 40 }, "\(old) became \(new)")
+        }
         if let folder = ProcessInfo.processInfo.environment["STAMP_FRAMES"] {
-            for (name, image) in [("before", before), ("after", after)] {
+            for (name, image) in [("before", before), ("after", after), ("cropped", enlarged)] {
                 let url = URL(filePath: folder).appending(path: "\(name)-\(Int(second)).png")
                 let file = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
                 CGImageDestinationAddImage(file, image, nil)

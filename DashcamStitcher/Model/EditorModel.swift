@@ -23,12 +23,21 @@ final class EditorModel {
     /// The text being typed. Plain keys must not be shortcuts meanwhile.
     private(set) var editingTextID: Annotation.ID?
     private(set) var rendering: Rendering?
+    /// Whether the footage is being measured, so enhanced colours aren't showing yet.
+    private(set) var isMeasuringColor = false
+    /// Whether the transcript's search field is in use. Plain keys must not be shortcuts then either.
+    var isSearching = false
 
     let player = AVPlayer()
     let thumbnails: ThumbnailLoader
+    let transcript: TranscriptModel
     @ObservationIgnored var undoManager: UndoManager?
 
     private let store: ClipStore
+    private let colorMeter: ColorMeter
+    @ObservationIgnored private var levels: ColorMeter.Levels = [:]
+    @ObservationIgnored private var measuredMoments: [Moment] = []
+    @ObservationIgnored private var measuring: Task<Void, Never>?
     @ObservationIgnored private var loadedMedia: Rendering.MediaLayout?
     @ObservationIgnored private var rebuild: Task<Void, Never>?
     @ObservationIgnored private var save: Task<Void, Never>?
@@ -36,12 +45,14 @@ final class EditorModel {
     @ObservationIgnored private var wantsAnotherSeek = false
 
     private static let previewSize = CGSize(width: 1920, height: 1080)
-    private static let folder = URL.applicationSupportDirectory.appending(path: "Dashcam Stitcher")
+    static let folder = URL.applicationSupportDirectory.appending(path: "Dashcam Stitcher")
     private static let file = folder.appending(path: "Current Edit.json")
 
     init() {
         store = ClipStore()
         thumbnails = ThumbnailLoader(store: store)
+        transcript = TranscriptModel(store: store)
+        colorMeter = ColorMeter(store: store)
         player.actionAtItemEnd = .pause
         player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.playerMoved(to: time) }
@@ -127,6 +138,9 @@ final class EditorModel {
         undoManager?.removeAllActions()
         save?.cancel()
         try? FileManager.default.removeItem(at: Self.file)
+        transcript.clear()
+        levels = [:]
+        measuredMoments = []
     }
 
     private func scheduleSave() {
@@ -190,6 +204,12 @@ final class EditorModel {
         edit("Split") { $0.split(at: playhead) }
     }
 
+    var canMerge: Bool { project.canMerge(near: playhead) }
+
+    func merge() {
+        edit("Merge") { $0.merge(near: playhead) }
+    }
+
     func duplicate() {
         guard let id = currentSegmentID else { return }
         var copy: Segment.ID?
@@ -209,6 +229,20 @@ final class EditorModel {
     func updateSettings(_ name: String, _ change: (inout SegmentSettings) -> Void) {
         guard let id = currentSegmentID else { return }
         edit(name) { $0.update(id, change) }
+    }
+
+    /// Whether any later segment differs from this one in a way that applying would change.
+    var canApplySettingsToLater: Bool {
+        guard let segment = currentSegment, !segment.settings.isHidden else { return false }
+        var changed = project
+        return changed.applySettingsToLaterSegments(from: segment.id) > 0
+    }
+
+    func applySettingsToLater() {
+        guard canApplySettingsToLater, let id = currentSegmentID else { return }
+        var count = 0
+        edit("Apply to Rest") { count = $0.applySettingsToLaterSegments(from: id) }
+        show("Applied to \(count) later \(count == 1 ? "segment" : "segments").")
     }
 
     /// Shows a change live, without filling the undo history. Each one replaces the last.
@@ -244,19 +278,35 @@ final class EditorModel {
         keepDraft("Move Mini View")
     }
 
+    // MARK: Colour
+
+    func toggleEnhancement() {
+        edit(project.enhancement.isOn ? "Turn Off Enhance" : "Enhance") { $0.enhancement.isOn.toggle() }
+    }
+
+    /// Call `keepDraft` when the slider is let go.
+    func dragEnhancement(to strength: Double) {
+        preview { $0.enhancement.strength = strength }
+    }
+
     // MARK: Blurs, blocks and text
 
-    func toggleStampBlur() {
-        edit(project.stampBlur.isOn ? "Turn Off Stamp Blur" : "Blur Stamp") { $0.stampBlur.isOn.toggle() }
+    func setStampRemoval(_ method: StampRemoval.Method) {
+        let name = switch method {
+        case .off: "Show Stamp"
+        case .blur: "Blur Stamp"
+        case .crop: "Crop Out Stamp"
+        }
+        edit(name) { $0.stampRemoval.method = method }
     }
 
     func dragStampBlur(of camera: Camera, to region: Region) {
-        preview { $0.stampBlur.adjusted[camera] = region }
+        preview { $0.stampRemoval.adjusted[camera] = region }
     }
 
     /// Puts every camera's blur back over its stamp.
     func resetStampBlur() {
-        edit("Reset Stamp Blur") { $0.stampBlur.adjusted = [:] }
+        edit("Reset Stamp Blur") { $0.stampRemoval.adjusted = [:] }
     }
 
     func addAnnotation(_ kind: Annotation.Kind) {
@@ -381,7 +431,8 @@ final class EditorModel {
     // MARK: Player contents
 
     private func refreshPlayer() {
-        guard !isOffline else { return }
+        guard !isOffline else { return stopMeasuringColor() }
+        measureColorIfNeeded()
         guard plan.frameCount > 0 else { return unloadPlayer() }
         let media = Rendering.MediaLayout(plan: plan)
         if media == loadedMedia {
@@ -390,15 +441,17 @@ final class EditorModel {
             return
         }
         rebuild?.cancel()
+        // Taken now, so it always matches the media even if the edit changes before the task starts.
+        let project = project
         rebuild = Task {
-            let project = project
             do {
                 let new = try await Rendering.make(media: media, project: project, store: store)
                 guard !Task.isCancelled else { return }
                 rendering = new
+                rendering?.levels = levels
                 loadedMedia = media
                 let item = AVPlayerItem(asset: new.asset)
-                item.videoComposition = new.videoComposition(plan: plan, renderSize: Self.previewSize)
+                item.videoComposition = rendering?.videoComposition(plan: plan, renderSize: Self.previewSize)
                 item.audioMix = new.audioMix(plan: plan)
                 player.replaceCurrentItem(with: item)
                 isSeeking = false
@@ -411,6 +464,28 @@ final class EditorModel {
                 await findMissingRoots()
             }
         }
+    }
+
+    /// Enhancing needs to know how dark and bright the footage is. That's only read once, and only if it's used.
+    private func measureColorIfNeeded() {
+        guard project.enhancement.isOn, measuredMoments != project.moments else { return stopMeasuringColor() }
+        measuring?.cancel()
+        isMeasuringColor = true
+        let project = project
+        measuring = Task {
+            let found = await colorMeter.levels(for: project)
+            guard !Task.isCancelled else { return }
+            levels = found
+            measuredMoments = project.moments
+            rendering?.levels = found
+            isMeasuringColor = false
+            applyLayout(plan: draftPlan ?? plan)
+        }
+    }
+
+    private func stopMeasuringColor() {
+        measuring?.cancel()
+        if isMeasuringColor { isMeasuringColor = false }
     }
 
     private func applyLayout(plan: RenderPlan) {

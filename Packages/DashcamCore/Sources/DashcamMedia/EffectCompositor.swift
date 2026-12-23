@@ -11,6 +11,20 @@ extension Region {
     }
 }
 
+/// A grade as a table that the graphics processor can look colours up in.
+struct ColorCube: Sendable {
+    private static let size = 33
+    private let table: Data
+
+    init(_ grade: ColorGrade) {
+        table = grade.cube(size: Self.size).withUnsafeBytes { Data($0) }
+    }
+
+    func apply(to image: CIImage) -> CIImage {
+        image.applyingFilter("CIColorCube", parameters: ["inputCubeDimension": Self.size, "inputCubeData": table])
+    }
+}
+
 /// What `EffectCompositor` draws for one slice. Rectangles are in output pixels from the top left.
 final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol, Sendable {
     struct Picture: Sendable {
@@ -18,6 +32,7 @@ final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol, 
         let transform: CGAffineTransform
         let frame: CGRect
         let blur: CGRect?
+        let colors: ColorCube?
     }
 
     enum Drawing: Sendable {
@@ -44,7 +59,7 @@ final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol, 
     }
 }
 
-/// Lays out the cameras like AVFoundation's own compositor, then adds blurs, blocks and text.
+/// Lays out the cameras like AVFoundation's own compositor, then adjusts colours and adds blurs, blocks and text.
 final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
     enum Failure: Error { case noBuffer }
 
@@ -67,8 +82,10 @@ final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
         let bounds = CGRect(origin: .zero, size: request.renderContext.size)
 
         var image = CIImage(color: .black).cropped(to: bounds)
+        var colorSpace: CFTypeRef?
         for picture in instruction.pictures {
             guard let source = request.sourceFrame(byTrackID: picture.trackID) else { continue }
+            colorSpace = colorSpace ?? CVBufferCopyAttachment(source, kCVImageBufferCGColorSpaceKey, nil)
             image = draw(source, as: picture, height: bounds.height).composited(over: image)
         }
         for annotation in instruction.annotations {
@@ -85,6 +102,8 @@ final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
             }
         }
         context.render(image, to: output, bounds: bounds, colorSpace: nil)
+        // New buffers don't say this, and without it the player shows the whole picture darker.
+        if let colorSpace { CVBufferSetAttachment(output, kCVImageBufferCGColorSpaceKey, colorSpace, .shouldPropagate) }
         request.finish(withComposedVideoFrame: output)
     }
 
@@ -98,7 +117,8 @@ final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
             .concatenating(.init(translationX: 0, y: height))
         let frame = picture.frame.flipped(in: height).roundedToPixels
         // Extending the edges first keeps the outermost pixels solid.
-        let placed = raw.clampedToExtent().transformed(by: transform, highQualityDownsample: true).cropped(to: frame)
+        var placed = raw.clampedToExtent().transformed(by: transform, highQualityDownsample: true).cropped(to: frame)
+        if let colors = picture.colors { placed = colors.apply(to: placed) }
         guard let area = picture.blur else { return placed }
         return blur(area.flipped(in: height), of: placed, strength: frame.height)
     }

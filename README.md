@@ -20,8 +20,8 @@ To debug in VS Code, press F5. The “example footage” configuration opens `ex
 
 - `DashcamStitcher/`: the SwiftUI app. Files added here join the target automatically.
 - `Packages/DashcamCore/`: everything that works without a UI.
-  - `DashcamCore`: filename parsing, pairing, the edit model, and the render plan.
-  - `DashcamMedia`: scanning, thumbnails, compositing, and export, using AVFoundation.
+  - `DashcamCore`: filename parsing, pairing, the edit model, the render plan, and placing the transcript.
+  - `DashcamMedia`: scanning, thumbnails, compositing, transcribing, and export, using AVFoundation and Speech.
 - `example_footage/`: local sample clips, ignored by git because they are large and show GPS locations.
 
 ## How it works
@@ -30,12 +30,22 @@ To debug in VS Code, press F5. The “example footage” configuration opens `ex
 - **Clips pair by time.** The counters in filenames can differ between cameras.
 - **An edit is a list of segments.** Each has a range of footage and its own settings. A duplicate is another
   segment with the same range.
+- **Merging removes the split nearest the playhead.** The segment under the playhead keeps its settings and gains the
+  other's annotations. Only footage that carries straight on can merge, so not duplicates or separate drives.
 - **Preview and export share one `RenderPlan`**, so they can't disagree.
-- **Blur Stamp covers the time, location and logo** in the whole video, including the mini view. Its regions belong to
-  each camera's picture, so they follow layout changes. The defaults in `StampBlur` were measured on Miofive S1 footage;
-  other footage gets a strip along the bottom.
-- **Text, blurs and blocks belong to a segment.** `EffectCompositor` draws them and the stamp blur. Without any of these,
-  AVFoundation's own compositor is used.
+- **The time, location and logo can be blurred or cropped out** in the whole video, including the mini view. The regions
+  belong to each camera's picture, so they follow layout changes. The defaults in `StampRemoval` were measured on Miofive
+  S1 footage; other footage gets a strip along the bottom. Cropping keeps the largest 16:9 part without the stamp, which
+  is about 86% of the width and height on the S1.
+- **Enhance grades each camera once per drive.** `ColorMeter` measures a few stills across the drive and `ColorGrade`
+  turns the levels into one colour table, so the picture never pulses. Dark footage gets a gentler version, which hasn't
+  been tried on real night footage. Timeline stills keep their original colours.
+- **Apply to Rest copies cameras, mini view and sound** to every later segment. Hiding and annotations stay as they were,
+  so it can't uncover something that was blurred.
+- **The transcript is made on the device** by Apple's `SpeechAnalyzer`, from one microphone per moment. It's saved in
+  `Transcript.json` by clip, so each clip is only heard once, and lines are placed on the timeline as the edit changes.
+- **Text, blurs and blocks belong to a segment.** `EffectCompositor` draws them, handles the stamp, and enhances
+  colours. Without any of these, AVFoundation's own compositor is used.
 - **There is one edit at a time.** It saves itself and reopens at launch. There is no project library, because
   dashcams overwrite old footage.
 
@@ -60,5 +70,6 @@ swift test --package-path Packages/DashcamCore
 ```
 
 The media tests generate small clips, export them, and check the pixels. If `example_footage/` exists, they import it too.
+The speech test only checks anything on a Mac with the speech model installed.
 
 In a debug build without the sandbox (`ENABLE_APP_SANDBOX=NO`), `-openFootage <folder>` skips the file picker.

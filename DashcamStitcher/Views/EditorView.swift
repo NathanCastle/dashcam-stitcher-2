@@ -7,21 +7,33 @@ struct EditorView: View {
     @State private var isAddingFootage = false
     @State private var isConfirmingStartOver = false
     @State private var zoom = 0.0
+    @AppStorage("showsTranscript") private var showsTranscript = true
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         VStack(spacing: 0) {
-            Group {
-                if let root = editor.missingRoots.first {
-                    MissingFootageView(root: root, startOver: { isConfirmingStartOver = true })
-                } else {
-                    PreviewView()
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    Group {
+                        if let root = editor.missingRoots.first {
+                            MissingFootageView(root: root, startOver: { isConfirmingStartOver = true })
+                        } else {
+                            PreviewView()
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    TransportView().padding(.vertical, 10)
+                }
+                if hasTranscript, showsTranscript, sizeClass != .compact {
+                    Divider()
+                    TranscriptView()
+                        .frame(width: 280)
+                        .background(.background.secondary)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            TransportView().padding(.vertical, 10)
             Divider()
             SegmentBar(zoom: $zoom)
             TimelineView(zoom: $zoom)
@@ -33,13 +45,30 @@ struct EditorView: View {
                 Button("Start Over", systemImage: "trash") { isConfirmingStartOver = true }
                     .help("Clear the timeline and choose new footage")
             }
+            #if os(macOS)
+            ToolbarSpacer(.flexible)
+            #endif
+            ToolbarItem(placement: .primaryAction) { EnhanceControl() }
             ToolbarItem(placement: .primaryAction) {
-                Toggle("Blur Stamp", systemImage: "mappin.slash", isOn: Binding(
-                    get: { editor.project.stampBlur.isOn }, set: { _ in editor.toggleStampBlur() }))
-                    .labelStyle(.titleAndIcon)
-                    .help("Blur the time, location and logo from the dashcam, throughout the video")
+                StampPicker()
             }
             ToolbarItem(placement: .primaryAction) { ExportButton() }
+            if hasTranscript {
+                ToolbarItem(placement: .primaryAction) {
+                    Toggle("Transcript", systemImage: "text.bubble", isOn: $showsTranscript)
+                        .help("Show what was said, and search it (⌘F)")
+                }
+            }
+        }
+        #if os(macOS)
+        // Makes room for everything, including Export, in the smallest window.
+        .toolbar(removing: .title)
+        #endif
+        .task(id: job) { await editor.transcript.listen(job) }
+        .sheet(isPresented: Binding(
+            get: { hasTranscript && showsTranscript && sizeClass == .compact }, set: { showsTranscript = $0 })
+        ) {
+            TranscriptView().presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $isAddingFootage) {
             ImportView(onDone: { isAddingFootage = false })
@@ -52,6 +81,39 @@ struct EditorView: View {
         } message: {
             Text("This clears your edits. Your original footage isn’t changed.")
         }
+    }
+}
+
+extension EditorView {
+    private var hasTranscript: Bool { editor.transcript.status != .unsupported }
+
+    private var job: TranscriptModel.Job {
+        .init(
+            isWanted: showsTranscript, isOffline: editor.isOffline, moments: editor.project.moments,
+            attempt: editor.transcript.attempt)
+    }
+}
+
+/// Two ways to get rid of what the dashcam prints on the picture, or neither.
+private struct StampPicker: View {
+    @Environment(EditorModel.self) private var editor
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Logo and Time").foregroundStyle(.secondary)
+            Picker("Logo and Time", selection: Binding(
+                get: { editor.project.stampRemoval.method }, set: { editor.setStampRemoval($0) })
+            ) {
+                Text("Show").tag(StampRemoval.Method.off)
+                Text("Blur").tag(StampRemoval.Method.blur)
+                Text("Crop").tag(StampRemoval.Method.crop)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .padding(.leading, 8)
+        .help("Blur the dashcam’s logo, time and location, or crop them out of the picture, throughout the video")
     }
 }
 
