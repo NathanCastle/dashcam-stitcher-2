@@ -83,3 +83,16 @@ func brighterStaysBrighter(levels: ColorLevels) {
     #expect(RenderPlan(project: project).slices.allSatisfy { $0.enhancement == 0.4 })
     #expect(try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project)) == project)
 }
+
+@Test func theTableMatchesTheGrade() {
+    let grade = ColorGrade(levels: ColorLevels(black: 0.05, middle: 0.4, white: 0.9), strength: 0.8)
+    let size = 9
+    let cube = grade.cube(size: size)
+    #expect(cube.count == size * size * size * 4)
+    for index in 0..<(size * size * size) {
+        let place = SIMD3(Double(index % size), Double(index / size % size), Double(index / size / size))
+        let color = grade.apply(to: place / Double(size - 1))
+        for channel in 0..<3 { #expect(abs(Double(cube[index * 4 + channel]) - color[channel]) < 1e-6) }
+        #expect(cube[index * 4 + 3] == 1)
+    }
+}

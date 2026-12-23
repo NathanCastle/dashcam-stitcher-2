@@ -165,13 +165,9 @@ public struct Rendering: Sendable {
         let frame = CGRect(origin: .zero, size: renderSize)
         // Segments that were split or duplicated often share their text.
         var labels: [Annotation: CGImage] = [:]
-        // Everything from one camera on one drive shares a grade.
-        var cubes: [ColorGrade: ColorCube] = [:]
-        func cube(for camera: Camera, in slice: RenderPlan.Slice) -> ColorCube? {
+        func grade(for camera: Camera, in slice: RenderPlan.Slice) -> ColorGrade? {
             guard slice.enhancement > 0, let levels = levels[slice.momentIndex]?[camera] else { return nil }
-            let grade = ColorGrade(levels: levels, strength: slice.enhancement)
-            if cubes[grade] == nil { cubes[grade] = ColorCube(grade) }
-            return cubes[grade]
+            return ColorGrade(levels: levels, strength: slice.enhancement)
         }
         return plan.slices.map { slice in
             // From back to front.
@@ -186,7 +182,7 @@ public struct Rendering: Sendable {
                         trackID: Self.videoTrackID(camera), transform: fitted.transform, frame: fitted.rect,
                         lens: fitted.warp,
                         blur: slice.stampBlurs[camera].map { $0.rect(in: fitted.warp?.picture ?? fitted.rect) },
-                        colors: cube(for: camera, in: slice))
+                        colors: grade(for: camera, in: slice))
                 },
                 annotations: slice.annotations.compactMap { annotation in
                     let rect = annotation.region.rect(in: frame)

@@ -72,7 +72,9 @@ public struct ColorGrade: Hashable, Sendable {
 
     /// Smoothly goes from 0 to 1 between two values.
     private static func ramp(_ value: Double, from low: Double, to high: Double) -> Double {
-        let x = min(max((value - low) / (high - low), 0), 1)
+        let x = (value - low) / (high - low)
+        if x <= 0 { return 0 }
+        if x >= 1 { return 1 }
         return x * x * (3 - 2 * x)
     }
 
@@ -84,17 +86,36 @@ public struct ColorGrade: Hashable, Sendable {
 
     /// Greys stay grey, since boosting them mostly brings out noise. Vivid colours get less than dull ones.
     func colored(_ color: SIMD3<Double>) -> SIMD3<Double> {
-        let most = color.max(), least = color.min()
-        guard most > 0, most > least else { return color }
+        let gain = saturationGain(color.x, color.y, color.z)
+        let brightness = Self.brightness(color.x, color.y, color.z)
+        return brightness + (color - brightness) * gain
+    }
+
+    private static func brightness(_ red: Double, _ green: Double, _ blue: Double) -> Double {
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
+    /// Takes plain numbers because vectors are several times slower in debug builds, and a table needs 36,000 of these.
+    private func saturationGain(_ red: Double, _ green: Double, _ blue: Double) -> Double {
+        var most = red, least = red
+        if green > most { most = green }
+        if blue > most { most = blue }
+        if green < least { least = green }
+        if blue < least { least = blue }
+        guard most > 0, most > least else { return 1 }
         let purity = (most - least) / most
         let share = Self.ramp(purity, from: 0.03, to: 0.25) * (1 - 0.85 * Self.ramp(purity, from: 0.4, to: 0.95))
-        let brightness = 0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z
+        let brightness = Self.brightness(red, green, blue)
         // Stop where a channel would run out, which would change the hue.
-        let room = min(
-            most > brightness ? (1 - brightness) / (most - brightness) : .infinity,
-            least < brightness ? brightness / (brightness - least) : .infinity)
-        let gain = min(1 + saturation * share, max(room, 1))
-        return brightness + (color - brightness) * gain
+        var room = Double.infinity
+        if most > brightness { room = (1 - brightness) / (most - brightness) }
+        if least < brightness {
+            let below = brightness / (brightness - least)
+            if below < room { room = below }
+        }
+        if room < 1 { room = 1 }
+        let gain = 1 + saturation * share
+        return gain < room ? gain : room
     }
 
     public func apply(to color: SIMD3<Double>) -> SIMD3<Double> {
@@ -104,17 +125,24 @@ public struct ColorGrade: Hashable, Sendable {
     /// The result for evenly spaced colours, with red changing fastest, as a red, green, blue and alpha for each.
     public func cube(size: Int) -> [Float] {
         let tones = (0..<size).map { tone(Double($0) / Double(size - 1)) }
-        var cube: [Float] = []
-        cube.reserveCapacity(size * size * size * 4)
-        for blue in tones {
-            for green in tones {
-                for red in tones {
-                    let color = colored(SIMD3(red, green, blue))
-                    cube += [Float(color.x), Float(color.y), Float(color.z), 1]
+        let count = size * size * size * 4
+        return [Float](unsafeUninitializedCapacity: count) { cube, initialized in
+            var index = 0
+            for blue in tones {
+                for green in tones {
+                    for red in tones {
+                        let gain = saturationGain(red, green, blue)
+                        let brightness = Self.brightness(red, green, blue)
+                        cube[index] = Float(brightness + (red - brightness) * gain)
+                        cube[index + 1] = Float(brightness + (green - brightness) * gain)
+                        cube[index + 2] = Float(brightness + (blue - brightness) * gain)
+                        cube[index + 3] = 1
+                        index += 4
+                    }
                 }
             }
+            initialized = count
         }
-        return cube
     }
 }
 

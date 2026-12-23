@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The information a dashcam encodes in a clip's filename.
 ///
@@ -36,8 +37,15 @@ public struct ClipName: Hashable, Sendable {
 
     /// Whether a name has the pair of timestamps that only Miofive is known to use.
     static func isMiofive(_ filename: String) -> Bool {
-        utcAndLocalStamp(in: filename[...]) != nil
+        if let known = miofiveNames.withLock({ $0[filename] }) { return known }
+        let isMiofive = utcAndLocalStamp(in: filename[...]) != nil
+        miofiveNames.withLock { $0[filename] = isMiofive }
+        return isMiofive
     }
+
+    /// Every render plan asks about every clip, and dragging a control makes many plans a second. Reading the names
+    /// again each time took most of that.
+    private static let miofiveNames = Mutex<[String: Bool]>([:])
 
     // MARK: Timestamps
 

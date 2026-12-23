@@ -2,6 +2,7 @@ import AVFoundation
 import CoreImage
 import CoreText
 import DashcamCore
+import Synchronization
 
 extension Region {
     func rect(in frame: CGRect) -> CGRect {
@@ -16,7 +17,22 @@ struct ColorCube: Sendable {
     private static let size = 33
     private let table: Data
 
-    init(_ grade: ColorGrade) {
+    /// The most recently used last.
+    private static let recent = Mutex<[(grade: ColorGrade, cube: ColorCube)]>([])
+
+    /// Made when a frame first needs it, because a long edit has many grades and only one or two show at a time.
+    static func cached(_ grade: ColorGrade) -> ColorCube {
+        recent.withLock { recent in
+            let found = recent.firstIndex { $0.grade == grade }.map { recent.remove(at: $0).cube }
+            let cube = found ?? ColorCube(grade)
+            recent.append((grade, cube))
+            // Enough for a few pictures at once, in the preview and an export together.
+            if recent.count > 8 { recent.removeFirst() }
+            return cube
+        }
+    }
+
+    private init(_ grade: ColorGrade) {
         table = grade.cube(size: Self.size).withUnsafeBytes { Data($0) }
     }
 
@@ -75,7 +91,7 @@ final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol, 
         let frame: CGRect
         let lens: LensWarp?
         let blur: CGRect?
-        let colors: ColorCube?
+        let colors: ColorGrade?
     }
 
     enum Drawing: Sendable {
@@ -165,7 +181,7 @@ final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
         let area = picture.lens?.picture.flipped(in: height).roundedToPixels ?? frame
         // Extending the edges first keeps the outermost pixels solid.
         var placed = raw.clampedToExtent().transformed(by: transform, highQualityDownsample: true).cropped(to: area)
-        if let colors = picture.colors { placed = colors.apply(to: placed) }
+        if let colors = picture.colors { placed = ColorCube.cached(colors).apply(to: placed) }
         if let stamp = picture.blur { placed = blur(stamp.flipped(in: height), of: placed, strength: area.height) }
         return picture.lens?.apply(to: placed, frame: frame, height: height) ?? placed
     }
