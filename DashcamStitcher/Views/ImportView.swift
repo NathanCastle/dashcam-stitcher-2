@@ -19,7 +19,7 @@ struct ImportView: View {
             if let source = browser.current {
                 header(source)
                 Divider()
-                content(source)
+                content(source).frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 footer(source)
             } else {

@@ -41,7 +41,10 @@ struct RootView: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 860, minHeight: 560)
+        .frame(minWidth: 910, minHeight: 560)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { HelpButton() }
+        }
         #endif
         .task { await editor.restore() }
         .task { browser.watchForCards() }

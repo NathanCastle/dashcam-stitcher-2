@@ -205,6 +205,9 @@ private struct MissingFootageView: View {
             HStack {
                 Button("Locate…") { isChoosing = true }
                 Button("Start Over", action: startOver)
+                #if os(macOS)
+                HelpLink { AppHelp.open(.card) }
+                #endif
             }
         }
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder, .volume, .movie]) { result in

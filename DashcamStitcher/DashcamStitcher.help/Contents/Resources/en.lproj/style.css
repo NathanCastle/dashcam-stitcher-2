@@ -1,0 +1,35 @@
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1e1e20);--ink:light-dark(#1d1d1f,#f2f2f4);--soft:light-dark(#5c5c63,#b4b4bb);--line:light-dark(#dcdce0,#3c3c41);--card:light-dark(#f5f5f7,#2a2a2d);--red:light-dark(#c93434,#ff7b73);--tip:light-dark(#fff4d6,#3b3115)}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:760px;padding:24px 28px 64px;background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,sans-serif}
+h1{font-size:32px;line-height:1.15;margin:12px 0}
+h2{font-size:24px;line-height:1.2;margin:52px 0 8px;padding-top:28px;border-top:1px solid var(--line)}
+h3{font-size:18px;margin:28px 0 4px}
+p{margin:10px 0}
+li{margin:8px 0}
+ol,ul{padding-left:1.5em}
+a{color:var(--red)}
+nav a{text-decoration:none}
+img{max-width:100%}
+figure{margin:20px 0}
+figcaption{color:var(--soft);font-size:15px;margin-top:8px}
+.pic{position:relative}
+.pic img{display:block;width:100%;border:1px solid var(--line);border-radius:10px}
+.mark,.key b{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#1d1d1f;color:#fff;font-size:15px;border:2px solid #fff;box-shadow:0 1px 5px #0007}
+.mark{position:absolute;transform:translate(-50%,-50%)}
+.key{list-style:none;padding:0}
+.key li{display:grid;grid-template-columns:28px 1fr;gap:12px}
+.ico{height:27px;vertical-align:-8px;border-radius:6px}
+.intro{font-size:19px;color:var(--soft)}
+.tip{background:var(--tip);border-radius:10px;padding:12px 16px;margin:18px 0}
+.big{display:block;background:#c93434;color:#fff;border-radius:14px;padding:20px 24px;margin:24px 0;text-decoration:none;font-size:22px;font-weight:600}
+.big span{display:block;font-size:16px;font-weight:400;margin-top:4px}
+.topics{list-style:none;padding:0;border-top:1px solid var(--line)}
+.topics li{margin:0;border-bottom:1px solid var(--line)}
+.topics a{display:block;padding:14px 4px;text-decoration:none;font-weight:600}
+.topics span{display:block;color:var(--soft);font-weight:400;font-size:16px}
+.steps{columns:2;background:var(--card);border-radius:10px;padding:14px 20px 14px 44px}
+.steps li{margin:4px 0;break-inside:avoid}
+table{border-collapse:collapse;width:100%}
+td{padding:9px 8px 9px 0;border-bottom:1px solid var(--line)}
+td:last-child{white-space:nowrap;text-align:right;font-weight:600}
+@media print{body{max-width:none;padding:0}nav{display:none}h2{break-after:avoid;border:0;margin-top:24px;padding-top:0}figure,.tip{break-inside:avoid}.pic img{max-height:4in;width:auto}.mark{print-color-adjust:exact}}
