@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashcam Stitcher for Mac</title>
+<meta name="description" content="A Mac app that joins your dashcam clips into one video, with front and rear cameras, simple editing and privacy tools.">
+<link rel="icon" href="images/icon.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17131f);--ink:light-dark(#1a1033,#f3eff8);--soft:light-dark(#574f69,#b9b0c8);--line:light-dark(#e4dfeb,#373042);--link:light-dark(#a92f63,#ff9cc0);--sun:#ffb52e;--dusk:#1a1033}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.wrap{max-width:1160px;margin-inline:auto;padding-inline:max(5vw,16px)}
+a{color:var(--link)}
+:focus-visible{outline:3px solid #2c3aa0;outline-offset:3px}
+img{display:block;max-width:100%;height:auto}
+h1,h2,h3{line-height:1.12;letter-spacing:-.015em;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,54px)}
+h2{font-size:clamp(27px,3.4vw,38px)}
+h3{font-size:19px;letter-spacing:0}
+p{margin:.6em 0 0;max-width:62ch}
+.soft{color:var(--soft)}
+
+.hero{background:linear-gradient(var(--sun) 0 78%,var(--bg) 78%);color:var(--dusk)}
+nav{display:flex;align-items:center;gap:10px 24px;flex-wrap:wrap;padding-block:16px}
+nav a{color:inherit;text-decoration:none;padding-block:10px}
+nav a:hover{text-decoration:underline}
+nav .brand{display:flex;align-items:center;gap:8px;font-weight:650;margin-right:auto}
+.pitch{display:grid;justify-items:center;text-align:center;padding-block:clamp(20px,3vw,40px) clamp(28px,4vw,48px)}
+.pitch p{font-size:20px}
+.button{display:inline-block;margin-top:24px;padding:13px 26px;border-radius:99px;background:var(--dusk);color:#fff;font-weight:600;text-decoration:none}
+.button:hover{background:#2c3aa0}
+.pitch .note{font-size:15px;margin-top:12px}
+.shot{border-radius:14px;box-shadow:0 0 0 1px #1a103322,0 24px 60px -18px #1a103380}
+
+section{padding-block:clamp(44px,6vw,80px)}
+section+section{border-top:1px solid var(--line)}
+.head{margin-bottom:32px}
+.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:32px 44px}
+.features p{color:var(--soft);margin-top:.35em}
+
+.compare{position:relative;overflow:hidden;border-radius:14px;aspect-ratio:1700/950;--at:50%}
+.compare img{position:absolute;inset:0;width:100%;height:100%}
+.compare .old{clip-path:inset(0 calc(100% - var(--at)) 0 0)}
+.compare::after{content:"";position:absolute;inset-block:0;left:var(--at);width:3px;margin-left:-1.5px;background:#fff;box-shadow:0 0 6px #0008}
+.tag{position:absolute;bottom:14px;padding:3px 12px;border-radius:99px;background:#1a1033d9;color:#fff;font-size:14px}
+.tag.l{left:14px}.tag.r{right:14px}
+.slide{display:flex;align-items:center;gap:14px;margin-top:14px}
+.slide input{flex:1;height:44px;accent-color:#cc4a82}
+
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);gap:clamp(24px,4vw,56px);align-items:center}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px clamp(32px,6vw,80px)}
+ol,ul{margin:.8em 0 0;padding-left:1.3em}
+li{margin-top:.45em}
+@media(max-width:560px){nav .brand{width:100%}}
+@media(max-width:800px){.two,.cols{grid-template-columns:minmax(0,1fr)}}
+.get{background:var(--dusk);color:#fff}
+.get a:not(.button){color:#ffc561}
+.get .button{background:var(--sun);color:var(--dusk);margin-top:20px}
+.get .button:hover{background:#ffd140}
+.get :focus-visible{outline-color:#fff}
+.get h3{margin-bottom:.2em}
+footer{padding-block:28px;font-size:15px;color:var(--soft)}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <nav aria-label="Main">
+      <a class="brand" href="#top"><img src="images/icon.png" width="36" height="36" alt="">Dashcam Stitcher</a>
+      <a href="#features">Features</a>
+      <a href="#cameras">Cameras</a>
+      <a href="#download">Download</a>
+    </nav>
+    <div class="pitch" id="top">
+      <h1>Turn dashcam clips into one video</h1>
+      <p>Dashcams chop every drive into short files. Dashcam Stitcher joins them back together, front and rear, and lets you cut the drive down to the good parts.</p>
+      <a class="button" href="https://github.com/NathanCastle/dashcam-stitcher-2/releases">Download for Mac</a>
+      <p class="note">Needs macOS 26 or later. Apple silicon and Intel.</p>
+    </div>
+    <img class="shot" src="images/editor.webp" width="2400" height="1600" alt="The editor: a front camera view of a road with the rear camera in the corner, above a timeline showing clips from both cameras.">
+  </div>
+</header>
+
+<main>
+<section id="features">
+  <div class="wrap">
+    <h2 class="head">From memory card to finished video</h2>
+    <div class="features">
+      <div><h3>Finds your drives</h3><p>Open a card or folder and clips are grouped by day and drive, with the cameras matched up by time.</p></div>
+      <div><h3>Shows both cameras</h3><p>Fill the frame with one camera and put another in the corner. Change the view and the sound for each part of the drive.</p></div>
+      <div><h3>Keeps editing simple</h3><p>Split, merge, duplicate, hide or delete. Your edit saves itself and is there when you come back.</p></div>
+      <div><h3>Searches what was said</h3><p>Speech is transcribed on your Mac, so you can look for a word and find that moment.</p></div>
+      <div><h3>Points out the action</h3><p>For trail driving, a strip under the timeline marks rough ground. Water crossings are marked too, on macOS 27 with Apple Intelligence.</p></div>
+      <div><h3>Leaves footage where it is</h3><p>It reads the original files straight from the card, without importing or changing them. Keep the card connected while you edit.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="head">
+      <h2>Better color, straighter lines</h2>
+      <p class="soft">Enhance brings out color and contrast evenly across a whole drive. Straighten undoes the bend of a wide lens. Drag the slider to compare.</p>
+    </div>
+    <div class="compare" id="compare">
+      <img src="images/after.webp" alt="The same road with richer color and an upright, straight building and utility pole.">
+      <img class="old" src="images/before.webp" alt="A road as the dashcam recorded it, with muted color and a curved horizon.">
+      <span class="tag l">Original</span><span class="tag r">Enhanced and straightened</span>
+    </div>
+    <div class="slide"><label for="at">Compare</label><input id="at" type="range" min="0" max="100" value="50"></div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap two">
+    <div>
+      <h2>Share the drive, not the details</h2>
+      <p class="soft">Dashcams print the time, and often your location, onto the picture. Blur that stamp or crop it out of the whole video with one click.</p>
+      <p class="soft">Add your own blurs and blocks over license plates or house numbers, and text where you want it.</p>
+      <p class="soft">Editing, transcripts and export all happen on your Mac. There’s no account and nothing is uploaded.</p>
+    </div>
+    <img class="shot" src="images/blur-and-text.webp" width="2400" height="1250" alt="The editor with a text title, a blur over the back of a pickup truck, and a blur over the dashcam’s time stamp.">
+  </div>
+</section>
+
+<section id="cameras">
+  <div class="wrap cols">
+    <div>
+      <h2>Works with your camera</h2>
+      <p class="soft">It has been tested with real footage from the <strong>Miofive S1</strong>. It also recognizes the file names of many other dashcams, but those haven’t been tested yet.</p>
+      <p class="soft">Straighten is only available for the Miofive S1, because it needs to know the lens.</p>
+    </div>
+    <div>
+      <h2>Files</h2>
+      <ul class="soft">
+        <li>Opens MP4, MOV and TS, plus AVI files that macOS can play</li>
+        <li>Handles any number of cameras at once</li>
+        <li>Exports a 16:9 HEVC MP4 at 30 frames per second, ready for YouTube</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="get" id="download">
+  <div class="wrap cols">
+    <div>
+      <h2>Download</h2>
+      <p>Get the latest version from the GitHub releases page.</p>
+      <a class="button" href="https://github.com/NathanCastle/dashcam-stitcher-2/releases">Go to releases</a>
+    </div>
+    <div>
+      <h3>Opening it the first time</h3>
+      <p>The app isn’t signed with an Apple developer account yet, so macOS will warn you.</p>
+      <ol>
+        <li>Unzip the download and drag the app to Applications.</li>
+        <li>Open it once and dismiss the warning.</li>
+        <li>In System Settings, go to Privacy &amp; Security and choose Open Anyway.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">Dashcam Stitcher isn’t affiliated with Miofive or any other camera maker.</div></footer>
+
+<script>
+{
+  const at = document.getElementById('at'), box = document.getElementById('compare');
+  const show = () => box.style.setProperty('--at', at.value + '%');
+  at.addEventListener('input', show);
+  show();
+}
+</script>
+</body>
+</html>
