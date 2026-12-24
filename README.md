@@ -14,6 +14,8 @@ scripts/install-local.sh
 This builds a release copy into `~/Applications`. It needs Xcode 26 or later, but no developer account.
 Without one, macOS may ask for card access again after each install.
 
+`scripts/make-dmg.sh` makes a disk image to share, in `dist/`.
+
 To debug in VS Code, press F5. The “example footage” configuration opens `example_footage/` without the file picker.
 
 ## Layout
@@ -22,6 +24,8 @@ To debug in VS Code, press F5. The “example footage” configuration opens `ex
 - `Packages/DashcamCore/`: everything that works without a UI.
   - `DashcamCore`: filename parsing, pairing, the edit model, the render plan, and placing the transcript.
   - `DashcamMedia`: scanning, thumbnails, compositing, transcribing, and export, using AVFoundation and Speech.
+- `DashcamStitcher/DashcamStitcher.help/`: the Help Book. After changing a page, run `scripts/index-help.sh`. Its button names and
+  pictures have to match the app, so check them when the controls change.
 - `example_footage/`: local sample clips, ignored by git because they are large and show GPS locations.
 
 ## How it works
@@ -89,3 +93,11 @@ The speech test only checks anything on a Mac with the speech model installed.
 Set `SHOW_ACTION` to clips' paths, separated by colons, to print what the action strip would find in them.
 
 In a debug build without the sandbox (`ENABLE_APP_SANDBOX=NO`), `-openFootage <folder>` skips the file picker.
+
+## Contributing
+
+Bug reports and sample footage from other dashcams are very welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)
