@@ -80,6 +80,8 @@ Only the Miofive S1 has been tested with real footage. The rest follows publishe
 - **Names with no date**, such as Garmin's, use the date inside the file. They're ignored if other clips have dated names.
 - **Cameras:** any number at once. One fills the frame and another can be the mini view.
 - **Clip length:** measured from a few of the largest clips.
+- **Late cameras:** a camera that starts after the others is matched by the time in its name, then lined up using the clips' real
+  lengths. The Miofive's second camera starts 2 or 3 seconds late at every power-on, and its name says 3 or 4.
 - **Files:** MP4, MOV, TS, and AVI if macOS can play it. Export is always 16:9 at 30 fps.
 
 ## Tests

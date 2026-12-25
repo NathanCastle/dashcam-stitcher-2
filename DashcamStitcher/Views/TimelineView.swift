@@ -207,20 +207,22 @@ private struct Filmstrip: View {
     @ViewBuilder
     private func tile(at frame: Int, framesPerTile: Double) -> some View {
         if let place = editor.project.moment(atSourceFrame: segment.sourceStart + frame),
-           let clip = editor.project.moments[place.index].clips[camera], place.offset < clip.frameCount {
+           let clip = editor.project.moments[place.index].clips[camera],
+           place.offset < clip.end, Double(clip.delay) < Double(place.offset) + framesPerTile {
+            // A camera that starts partway through the tile shows its first picture.
+            let offset = max(place.offset, clip.delay)
             // Round to a coarse step so nearby zoom levels share the same stills.
             let step = max(1, Int(pow(2, log2(framesPerTile / Double(Frames.perSecond)).rounded(.down))))
-            ThumbnailView(location: clip.location, second: place.offset / Frames.perSecond / step * step)
-                .opacity(isUsed(at: place, in: editor.project.moments[place.index]) ? 1 : 0.3)
+            ThumbnailView(location: clip.location, second: (offset - clip.delay) / Frames.perSecond / step * step)
+                .opacity(isUsed(at: offset, in: editor.project.moments[place.index]) ? 1 : 0.3)
         }
     }
 
     /// Whether this camera is in the picture, including when it stands in for another one.
-    private func isUsed(at place: (index: Int, offset: Int), in moment: Moment) -> Bool {
+    private func isUsed(at offset: Int, in moment: Moment) -> Bool {
         let settings = segment.settings
         if settings.isHidden { return false }
-        let available = Set(moment.clips.filter { place.offset < $0.value.frameCount }.keys)
-        let picture = settings.picture(available: available, cameras: editor.plan.cameras)
+        let picture = settings.picture(available: moment.cameras(at: offset), cameras: editor.plan.cameras)
         return picture?.fullscreen == camera || picture?.mini == camera
     }
 }

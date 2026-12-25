@@ -67,9 +67,10 @@ public struct Rendering: Sendable {
             var videoEnd = CMTime.zero
             var audioEnd = CMTime.zero
             for run in media.runs where run.available.contains(camera) {
-                guard let clip = clips[run.momentIndex]?[camera] else { continue }
+                guard let clip = clips[run.momentIndex]?[camera],
+                      let delay = project.moments[run.momentIndex].clips[camera]?.delay else { continue }
                 let start = time(run.outputStart)
-                let wanted = CMTimeRange(start: time(run.sourceOffset), duration: time(run.frameCount))
+                let wanted = CMTimeRange(start: time(run.sourceOffset - delay), duration: time(run.frameCount))
                 let place = { (range: CMTimeRange) in start + (range.start - wanted.start) }
 
                 let picture = wanted.intersection(clip.videoRange)

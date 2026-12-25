@@ -429,3 +429,44 @@ func sampleStampsAreUnreadable() async throws {
         }
     }
 }
+
+/// The second camera starts 1.5 seconds late at power-on, but its name says 3, as the Miofive S1's do.
+@Test func aLateCameraPlaysOnceAndInTime() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    try await fixture.addClip("Normal/121826_122650_261218_082650_01A.MP4", frames: 120, rate: 30, luma: 81, cb: 90, cr: 240)
+    try await fixture.addClip("Emr/121826_122653_261218_082653_02B.MP4", frames: 60, rate: 24, luma: 41, cb: 240, cr: 110)
+    try await fixture.addClip("Normal/121826_122654_261218_082654_03A.MP4", frames: 60, rate: 30, luma: 81, cb: 90, cr: 240)
+    try await fixture.addClip("Normal/121826_122654_261218_082654_04B.MP4", frames: 48, rate: 24, luma: 41, cb: 240, cr: 110)
+    var project = try await fixture.importAll()
+    #expect(project.moments.map(\.clips.count) == [2, 2])
+    #expect(project.moments[0].clips[.b]?.delay == 45)
+    #expect(project.frameCount == 180)
+    #expect(project.segments.count == 1)
+    project.update(project.segments[0].id) { $0.showsMini = true }
+
+    let (rendering, plan) = try await fixture.rendering(project)
+    // B begins with its first frame, 1.5 seconds in, and carries straight on into the next clip.
+    let tracks = try await rendering.asset.loadTracks(withMediaType: .video)
+    var pieces: [[Double]] = []
+    for track in tracks where track.trackID == 1 + CMPersistentTrackID(Camera.b.order) * 2 {
+        for segment in try await track.load(.segments) where !segment.isEmpty {
+            let (source, target) = (segment.timeMapping.source, segment.timeMapping.target)
+            pieces.append([source.start.seconds, target.start.seconds, target.duration.seconds])
+        }
+    }
+    #expect(pieces == [[0, 1.5, 2.5], [0, 4, 2]])
+
+    let output = fixture.folder.appending(path: "out.mp4")
+    try await VideoExporter.export(rendering, plan: plan, to: output) { _ in }
+    let asset = AVURLAsset(url: output)
+    #expect(try await asset.load(.duration).seconds == 6)
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    for (second, mini) in [(0.5, Camera.a), (1.4, .a), (1.6, .b), (3.9, .b), (4.1, .b), (5.8, .b)] {
+        let image = try await generator.image(at: CMTime(seconds: second, preferredTimescale: 600)).image
+        #expect(try camera(in: image, x: 0.5, y: 0.5) == .a)
+        #expect(try camera(in: image, x: 0.85, y: 0.85) == mini, "at \(second)")
+    }
+}

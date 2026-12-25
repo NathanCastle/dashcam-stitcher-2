@@ -130,8 +130,8 @@ extension Project {
                 guard let clip = moment.watchedClip, let action = found[clip.location] else { continue }
                 /// The part of a stretch of this clip that's in the segment, on the timeline.
                 func place(_ index: Int, step: Double) -> Range<Int>? {
-                    let low = start + Frames.count(seconds: Double(index) * step)
-                    let high = min(start + Frames.count(seconds: Double(index + 1) * step), start + moment.frameCount)
+                    let low = start + clip.delay + Frames.count(seconds: Double(index) * step)
+                    let high = start + min(clip.delay + Frames.count(seconds: Double(index + 1) * step), clip.end)
                     let range = max(low, source.lowerBound)..<max(low, source.lowerBound, min(high, source.upperBound))
                     return range.isEmpty ? nil : range.lowerBound + shift..<range.upperBound + shift
                 }

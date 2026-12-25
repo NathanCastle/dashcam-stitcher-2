@@ -19,12 +19,27 @@ public struct Clip: Codable, Hashable, Sendable {
     public let location: ClipLocation
     public let frameCount: Int
     public let hasAudio: Bool
+    /// Frames between the moment's start and this camera's first picture.
+    public let delay: Int
 
-    public init(location: ClipLocation, frameCount: Int, hasAudio: Bool) {
+    public init(location: ClipLocation, frameCount: Int, hasAudio: Bool, delay: Int = 0) {
         self.location = location
         self.frameCount = frameCount
         self.hasAudio = hasAudio
+        self.delay = delay
     }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        location = try container.decode(ClipLocation.self, forKey: .location)
+        frameCount = try container.decode(Int.self, forKey: .frameCount)
+        hasAudio = try container.decode(Bool.self, forKey: .hasAudio)
+        // Edits saved before late cameras were lined up don't have it.
+        delay = try container.decodeIfPresent(Int.self, forKey: .delay) ?? 0
+    }
+
+    /// The first frame after the clip, counted from the moment's start.
+    public var end: Int { delay + frameCount }
 }
 
 /// Imported footage from one starting moment, with at least one camera present.
@@ -39,7 +54,12 @@ public struct Moment: Codable, Hashable, Sendable {
         self.clips = clips
     }
 
-    public var frameCount: Int { clips.values.map(\.frameCount).max() ?? 0 }
+    public var frameCount: Int { clips.values.map(\.end).max() ?? 0 }
+
+    /// The cameras with a picture at a frame, counted from the moment's start.
+    public func cameras(at offset: Int) -> Set<Camera> {
+        Set(clips.filter { $0.value.delay <= offset && offset < $0.value.end }.keys)
+    }
 }
 
 /// Position and size of the mini view, as fractions of the frame.

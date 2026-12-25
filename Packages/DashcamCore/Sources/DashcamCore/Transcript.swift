@@ -62,8 +62,8 @@ extension Project {
         for moment in moments {
             if let clip = moment.spokenClip {
                 for line in spoken[clip.location] ?? [] {
-                    let start = momentStart + Frames.count(seconds: line.start)
-                    let middle = momentStart + Frames.count(seconds: (line.start + line.end) / 2)
+                    let start = momentStart + clip.delay + Frames.count(seconds: line.start)
+                    let middle = momentStart + clip.delay + Frames.count(seconds: (line.start + line.end) / 2)
                     lines.append((start, min(middle, momentStart + moment.frameCount - 1), line.text))
                 }
             }

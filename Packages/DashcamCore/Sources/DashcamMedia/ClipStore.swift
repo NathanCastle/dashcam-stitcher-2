@@ -48,7 +48,7 @@ public actor ClipStore {
         return clip
     }
 
-    /// Reads each clip's real length. Clips that can't be read are left out and counted.
+    /// Reads each clip's real length and lines up the cameras. Clips that can't be read are left out and counted.
     public func inspect(
         _ found: [FoundMoment], progress: @Sendable (Double) -> Void
     ) async throws -> (moments: [Moment], unreadable: Int) {
@@ -76,8 +76,11 @@ public actor ClipStore {
                 startNext()
             }
         }
-        let moments = found.enumerated().compactMap { index, moment in
-            clips[index].map { Moment(start: moment.start, utcOffset: moment.utcOffset, clips: $0) }
+        let moments = found.enumerated().flatMap { index, moment in
+            let stamped = (clips[index] ?? [:]).map { camera, clip in
+                (camera, (start: moment.clips[camera]?.start ?? moment.start, clip: clip))
+            }
+            return Moment.aligned(utcOffset: moment.utcOffset, clips: Dictionary(uniqueKeysWithValues: stamped))
         }
         return (moments, unreadable)
     }

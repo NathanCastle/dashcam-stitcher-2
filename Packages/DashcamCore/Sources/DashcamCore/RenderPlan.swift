@@ -6,7 +6,7 @@ public struct RenderPlan: Hashable, Sendable {
     public struct Slice: Hashable, Sendable {
         public let segmentID: UUID
         public let momentIndex: Int
-        /// First frame within the moment's clips.
+        /// First frame, counted from the moment's start. Each clip's `delay` says where it is in the clip.
         public let sourceOffset: Int
         public let outputStart: Int
         public let frameCount: Int
@@ -57,12 +57,12 @@ public struct RenderPlan: Hashable, Sendable {
             while consumed < segment.frameCount,
                   let place = project.moment(atSourceFrame: segment.sourceStart + consumed) {
                 let moment = project.moments[place.index]
-                // Cut wherever a camera's clip ends, so a slice never runs past its footage.
-                let available = moment.clips.filter { $0.value.frameCount > place.offset }
-                guard let nextEnd = available.values.map(\.frameCount).min() else { break }
-                let count = min(nextEnd - place.offset, segment.frameCount - consumed)
+                // Cut wherever a camera's clip starts or ends, so a slice has the same cameras throughout.
+                let cameras = moment.cameras(at: place.offset)
+                guard let nextCut = moment.clips.values.flatMap({ [$0.delay, $0.end] }).filter({ $0 > place.offset }).min()
+                else { break }
+                let count = min(nextCut - place.offset, segment.frameCount - consumed)
                 let settings = segment.settings
-                let cameras = Set(available.keys)
                 guard let picture = settings.picture(available: cameras, cameras: projectCameras) else { break }
                 var stampBlurs: [Camera: Region] = [:]
                 var crops: [Camera: Region] = [:]
@@ -88,7 +88,7 @@ public struct RenderPlan: Hashable, Sendable {
                     fullscreen: picture.fullscreen,
                     mini: picture.mini == nil ? nil : settings.mini,
                     miniCamera: picture.mini,
-                    audio: Self.audio(for: settings.audio, in: moment),
+                    audio: Self.audio(for: settings.audio, in: moment, available: cameras),
                     stampBlurs: stampBlurs,
                     crops: crops,
                     enhancement: project.enhancement.isOn ? project.enhancement.strength : 0,
@@ -104,9 +104,9 @@ public struct RenderPlan: Hashable, Sendable {
     }
 
     /// Every microphone hears the same drive, so another one stands in when the chosen one is missing.
-    private static func audio(for choice: AudioChoice, in moment: Moment) -> Camera? {
+    private static func audio(for choice: AudioChoice, in moment: Moment, available: Set<Camera>) -> Camera? {
         guard let preferred = choice.camera else { return nil }
-        let recorded = moment.clips.filter(\.value.hasAudio).keys
+        let recorded = available.filter { moment.clips[$0]?.hasAudio == true }
         return recorded.contains(preferred) ? preferred : recorded.min()
     }
 

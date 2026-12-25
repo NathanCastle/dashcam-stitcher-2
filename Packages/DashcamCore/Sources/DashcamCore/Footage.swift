@@ -80,7 +80,7 @@ public struct FoundDay: Hashable, Identifiable, Sendable {
 }
 
 public enum FootageLibrary {
-    /// Clips from different cameras can be stamped slightly apart. More than this could join a short clip to the next.
+    /// Clips stamped this close together count as starting together. Names are rounded to whole seconds.
     static let pairingTolerance: TimeInterval = 1
     /// Recording that resumes within this time counts as the same drive.
     static let driveGapTolerance: TimeInterval = 5
@@ -121,15 +121,10 @@ public enum FootageLibrary {
             ($0.start, $0.camera, $0.location.path) < ($1.start, $1.camera, $1.location.path)
         }
         for clip in sorted {
-            if let index = moments.lastIndex(where: { moment in
-                let sameStart = moment.start == clip.start
-                let near = clip.start.timeIntervalSince(moment.start) <= pairingTolerance
-                return sameStart || (near && moment.clips[clip.camera] == nil)
-            }) {
+            if let last = moments.last, last.start == clip.start {
                 // The same recording can appear twice, such as in a "locked" folder. Keep the larger file.
-                let existing = moments[index].clips[clip.camera]
-                if existing.map({ $0.fileSize < clip.fileSize }) ?? true {
-                    moments[index].clips[clip.camera] = clip
+                if last.clips[clip.camera].map({ $0.fileSize < clip.fileSize }) ?? true {
+                    moments[moments.count - 1].clips[clip.camera] = clip
                 }
             } else {
                 moments.append(FoundMoment(
@@ -137,8 +132,13 @@ public enum FootageLibrary {
                     estimatedDuration: usualLength))
             }
         }
+        moments = joinLateStarts(moments, usualLength: usualLength)
         for index in moments.indices {
-            if let known = moments[index].clips.values.compactMap(\.duration).max() {
+            let start = moments[index].start
+            let ends = moments[index].clips.values.compactMap { clip in
+                clip.duration.map { clip.start.timeIntervalSince(start) + $0 }
+            }
+            if let known = ends.max() {
                 moments[index].estimatedDuration = known
             } else if index + 1 < moments.endIndex {
                 let untilNext = moments[index + 1].start.timeIntervalSince(moments[index].start)
