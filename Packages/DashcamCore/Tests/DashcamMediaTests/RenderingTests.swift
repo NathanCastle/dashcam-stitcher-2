@@ -22,21 +22,27 @@ struct Fixture {
 
     /// Writes one clip at a time across all tests. Encoders that start together sometimes stall forever.
     @MainActor
-    func addClip(_ name: String, frames: Int, rate: Int32, luma: UInt8, cb: UInt8, cr: UInt8, type: AVFileType = .mp4) async throws {
+    func addClip(_ name: String, frames: Int, rate: Int32, luma: UInt8, cb: UInt8, cr: UInt8, type: AVFileType = .mp4, recorded: Date? = nil) async throws {
         let previous = Self.lastWrite
         let write = Task {
             _ = await previous?.result
-            try await writeClip(name, frames: frames, rate: rate, luma: luma, cb: cb, cr: cr, type: type)
+            try await writeClip(name, frames: frames, rate: rate, luma: luma, cb: cb, cr: cr, type: type, recorded: recorded)
         }
         Self.lastWrite = write
         try await write.value
     }
 
     @concurrent
-    private func writeClip(_ name: String, frames: Int, rate: Int32, luma: UInt8, cb: UInt8, cr: UInt8, type: AVFileType) async throws {
+    private func writeClip(_ name: String, frames: Int, rate: Int32, luma: UInt8, cb: UInt8, cr: UInt8, type: AVFileType, recorded: Date?) async throws {
         let file = folder.appending(path: "DCIM/\(name)")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let writer = try AVAssetWriter(url: file, fileType: type)
+        if let recorded {
+            let date = AVMutableMetadataItem()
+            date.identifier = .commonIdentifierCreationDate
+            date.value = recorded.ISO8601Format() as NSString
+            writer.metadata = [date]
+        }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180,
             // Dashcams say this too. Without it, players guess.
@@ -306,8 +312,11 @@ func color(in image: CGImage, x: Double, y: Double) throws -> [Int] {
 @Test func clipsWithoutDatesAreOpenedAndOrdered() async throws {
     let fixture = try Fixture()
     defer { fixture.cleanUp() }
-    for name in ["GRMN0001.MP4", "GRMN0002.MP4"] {
-        try await fixture.addClip(name, frames: 60, rate: 30, luma: 81, cb: 90, cr: 240)
+    // Dated here because other tests' clips can be written between these, which would look like a gap in the drive.
+    let start = Date.now
+    for (name, offset) in [("GRMN0001.MP4", 0.0), ("GRMN0002.MP4", 2)] {
+        try await fixture.addClip(
+            name, frames: 60, rate: 30, luma: 81, cb: 90, cr: 240, recorded: start.addingTimeInterval(offset))
     }
     let clips = try await FootageScanner.scan(fixture.folder, rootID: fixture.root.id)
     #expect(clips.map(\.location.path) == ["DCIM/GRMN0001.MP4", "DCIM/GRMN0002.MP4"])

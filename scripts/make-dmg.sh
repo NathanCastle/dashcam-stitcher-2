@@ -1,33 +1,55 @@
-#!/bin/zsh
+#!/bin/bash
 # Builds a release copy for Apple silicon and Intel, and packs it in a disk image to drag into Applications.
+#   scripts/make-dmg.sh          signed and notarized, with a Sparkle feed in .build/release/updates. See RELEASING.md.
+#   scripts/make-dmg.sh --local  without a developer account, for trying the disk image on this Mac
 # Finder arranges the window, so it opens briefly, and macOS may ask to let the terminal control Finder.
-# Usage: scripts/make-dmg.sh [destination folder, default dist]
 set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/common.sh
 
-cd "${0:A:h}/.."
-mkdir -p "${1:-dist}"
-destination="${${1:-dist}:A}"
-work="$(mktemp -d)"
+case "${1:-}" in
+  --local) local_only=1 ;;
+  "") local_only= ;;
+  *) fail "unknown option $1" ;;
+esac
+
 volume="Dashcam Stitcher"
 mount="/Volumes/$volume"
-[[ ! -e "$mount" ]] || { echo "Eject “$volume” first." >&2; exit 1; }
-trap 'hdiutil detach -quiet "$mount" 2>/dev/null || true; rm -rf "$work"' EXIT
+[ ! -e "$mount" ] || fail "eject “$volume” first"
+temp=$(mktemp -d)
+trap 'hdiutil detach -quiet "$mount" 2>/dev/null || true; rm -rf "$temp"' EXIT
+version=$(setting MARKETING_VERSION)
+notes=release-notes/$version.md
+mkdir -p dist
 
-# The base entitlements would let a debugger attach, which only development builds need.
-xcodebuild -quiet -project DashcamStitcher.xcodeproj -scheme DashcamStitcher -configuration Release \
-    -destination 'generic/platform=macOS' -derivedDataPath "$work/build" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO build
-app="$work/build/Build/Products/Release/DashcamStitcher.app"
-version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+if [ -n "$local_only" ]; then
+  # The base entitlements would let a debugger attach, which only development builds need.
+  xcodebuild -quiet -project DashcamStitcher.xcodeproj -scheme DashcamStitcher -configuration Release \
+    -destination 'generic/platform=macOS' -derivedDataPath "$temp/build" -clonedSourcePackagesDirPath "$packages" \
+    CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO build
+  app=$temp/build/Build/Products/Release/DashcamStitcher.app
+  image=dist/Dashcam-Stitcher-$version-local.dmg
+else
+  # Fail now rather than after the build.
+  [ -f "$notes" ] || fail "write $notes first"
+  find_team
+  xcrun notarytool history --keychain-profile "$profile" >/dev/null ||
+    fail "notarytool can't use the saved login \"$profile\". See RELEASING.md."
+  archive_and_export DashcamStitcher developer-id "$work"
+  app=$work/export/DashcamStitcher.app
+  image=dist/Dashcam-Stitcher-$version.dmg
+fi
+codesign --verify --deep --strict "$app"
 
-mkdir -p "$work/disk/.background"
-ditto "$app" "$work/disk/Dashcam Stitcher.app"
-ln -s /Applications "$work/disk/Applications"
-swift scripts/dmg/background.swift "$work/1x.png" 1
-swift scripts/dmg/background.swift "$work/2x.png" 2
-tiffutil -cathidpicheck "$work/1x.png" "$work/2x.png" -out "$work/disk/.background/background.tiff" 2>/dev/null
+mkdir -p "$temp/disk/.background"
+ditto "$app" "$temp/disk/Dashcam Stitcher.app"
+ln -s /Applications "$temp/disk/Applications"
+swift scripts/dmg/background.swift "$temp/1x.png" 1
+swift scripts/dmg/background.swift "$temp/2x.png" 2
+tiffutil -cathidpicheck "$temp/1x.png" "$temp/2x.png" -out "$temp/disk/.background/background.tiff" 2>/dev/null
 
-hdiutil create -quiet -volname "$volume" -srcfolder "$work/disk" -fs HFS+ -format UDRW "$work/draft.dmg"
-hdiutil attach -quiet -readwrite -noverify -noautoopen "$work/draft.dmg"
+hdiutil create -quiet -volname "$volume" -srcfolder "$temp/disk" -fs HFS+ -format UDRW "$temp/draft.dmg"
+hdiutil attach -quiet -readwrite -noverify -noautoopen "$temp/draft.dmg"
 osascript <<END
 tell application "Finder"
     tell disk "$volume"
@@ -51,8 +73,31 @@ end tell
 END
 sync
 hdiutil detach -quiet "$mount"
-
-image="$destination/Dashcam-Stitcher-$version.dmg"
 rm -f "$image"
-hdiutil convert -quiet "$work/draft.dmg" -format UDZO -imagekey zlib-level=9 -o "$image"
-echo "Made $image"
+hdiutil convert -quiet "$temp/draft.dmg" -format UDZO -imagekey zlib-level=9 -o "$image"
+
+if [ -n "$local_only" ]; then
+  echo "Made $image (not signed by a developer account: don't release this one)"
+  exit
+fi
+
+codesign --sign "$identity" --timestamp "$image"
+result=$(xcrun notarytool submit "$image" --keychain-profile "$profile" --wait --output-format json)
+if [ "$(plutil -extract status raw - <<<"$result")" != Accepted ]; then
+  xcrun notarytool log "$(plutil -extract id raw - <<<"$result")" --keychain-profile "$profile" >&2 || true
+  fail "Apple rejected the disk image"
+fi
+xcrun stapler staple -q "$image"
+spctl --assess --type open --context context:primary-signature --verbose "$image"
+spctl --assess --type execute --verbose "$app"
+
+# After stapling, because the feed records the final file's size and signature.
+updates=$work/updates
+mkdir "$updates"
+cp "$image" "$updates/"
+cp "$notes" "$updates/$(basename "$image" .dmg).md"
+"$sparkle/generate_appcast" --embed-release-notes \
+  --download-url-prefix "https://github.com/NathanCastle/dashcam-stitcher-2/releases/download/$version/" \
+  --link https://nathancastle.github.io/dashcam-stitcher-2/ "$updates"
+grep -q 'sparkle:edSignature' "$updates/appcast.xml" || fail "the feed isn't signed"
+echo "Made $image and $updates/appcast.xml"

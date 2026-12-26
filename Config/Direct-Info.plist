@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The same as Info.plist, which the App Store target uses. -->
+	<key>CFBundleHelpBookFolder</key>
+	<string>DashcamStitcher.help</string>
+	<key>CFBundleHelpBookName</key>
+	<string>com.nathancastle.DashcamStitcher.help</string>
+	<!-- Sparkle. SUEnableAutomaticChecks is left out so that Sparkle asks
+	     before it ever checks for updates by itself. -->
+	<key>SUFeedURL</key>
+	<string>https://nathancastle.github.io/dashcam-stitcher-2/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>RrZEQgTd1uJFVrllVlzmRMIr2uW9FL8iz8pzM4qNNYQ=</string>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUEnableDownloaderService</key>
+	<true/>
+</dict>
+</plist>

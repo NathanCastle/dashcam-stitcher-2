@@ -9,12 +9,20 @@ struct DashcamStitcherApp: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     #endif
+    #if SPARKLE
+    @State private var updater = Updater()
+    #endif
 
     var body: some Scene {
         #if os(macOS)
         Window("Dashcam Stitcher", id: "main") { root }
             .defaultSize(width: 1200, height: 800)
-            .commands { EditorCommands(editor: editor, export: export) }
+            .commands {
+                EditorCommands(editor: editor, export: export)
+                #if SPARKLE
+                UpdateCommands(updater: updater, export: export)
+                #endif
+            }
         #else
         WindowGroup { root }
             .commands { EditorCommands(editor: editor, export: export) }
@@ -28,6 +36,9 @@ struct DashcamStitcherApp: App {
             .task {
                 delegate.export = export
                 WindowsUndoKeys.start { !export.isActive }
+                #if SPARKLE
+                updater.start { export.isActive }
+                #endif
             }
             #endif
             .environment(editor)

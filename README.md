@@ -1,11 +1,39 @@
 # Dashcam Stitcher
 
-A native app that stitches dashcam clips into one continuous video.
-It's a rebuild of the Tauri-based [dashcam-stitcher](https://github.com/NathanCastle/dashcam-stitcher).
+A beautiful app for mac that helps you quickly and easily convert many 1-minute long clips from a dashcam into a useful video.
 
-macOS is the first target. The same app target builds for iPhone and iPad, but hasn't been tested on them.
+<p align="center">
+  <img src="docs/images/icon.png" width="128" height="128" alt="Dashcam Stitcher icon">
+</p>
+
+![Screenshot of the app showing a video editing session](./docs/images/editor.webp)
+
+It is built in SwiftUI and depends heavily on Apple's native AVFoundation frameworks. It integrates AI features to enhance video quality, help you find interesting parts of the video, and search a transcript to mute anything you'd rather leave out.
+
+You can see the marketing page here: [Dashcam Stitcher Website](https://github.com/NathanCastle/dashcam-stitcher-2).
+
+macOS is the first target. There are two app targets with the same code: `DashcamStitcher`, for direct download, updates itself with [Sparkle](https://sparkle-project.org). `DashcamStitcher App Store` leaves that out. It also builds for iPhone and iPad, but hasn't been tested on them.
+
+Key features:
+
+- 🎥 **Multiple cameras:** matched up by time. Fill the frame with one and put another in the corner.
+- ✂️ **Simple editing:** split, merge, duplicate, hide or mute, with undo and a right-click menu on the timeline.
+- ✨ **Enhance:** richer color and contrast, kept even across a whole drive.
+- 📐 **Straighten:** undoes the bend of a wide lens. Miofive S1 only for now.
+- 💬 **Transcript:** search for what was said, jump to it, or mute it.
+- ⛰️ **Rough driving:** marks bumpy trail sections under the timeline.
+- 💧 **Water detection:** marks water crossings. Needs macOS 27 with Apple Intelligence.
+- 🙈 **Privacy tools:** blur or crop out the printed time and location, and add your own blurs, blocks and text.
+- 🔒 **On your Mac:** nothing is uploaded, and your original clips are never changed.
+- ⌨️ **Keyboard shortcuts:** for every key function. Rest the pointer on a button above the timeline to see its keys.
+- 💡 **Built-in help:** a step-by-step tutorial and searchable guide that open in the Tips app.
+- 📤 **Export:** 16:9 HEVC video at 30 fps, ready for YouTube.
 
 ## Try it
+
+If you are a VS Code user, you can use the F5 debug experience to launch the app, or the Test Explorer to run the tests.
+
+Otherwise:
 
 ```sh
 scripts/install-local.sh
@@ -14,7 +42,7 @@ scripts/install-local.sh
 This builds a release copy into `~/Applications`. It needs Xcode 26 or later, but no developer account.
 Without one, macOS may ask for card access again after each install.
 
-`scripts/make-dmg.sh` makes a disk image to share, in `dist/`.
+`scripts/make-dmg.sh --local` makes a disk image to try, in `dist/`. [RELEASING.md](RELEASING.md) covers signed releases.
 
 To debug in VS Code, press F5. The “example footage” configuration opens `example_footage/` without the file picker.
 
@@ -46,10 +74,6 @@ New to the code? Start with [Getting started](Documentation/Getting-Started.md),
 - **Enhance grades each camera once per drive.** `ColorMeter` measures a few stills across the drive and `ColorGrade`
   turns the levels into one colour table, so the picture never pulses. Dark footage gets a gentler version, which hasn't
   been tried on real night footage. Timeline stills keep their original colours.
-- **Super Enhance removes noise** with Apple's `VTTemporalNoiseFilter`, on Macs that have it. The filter compares each
-  frame with its neighbours, so `NoiseReducer` keeps the last few and reads the rest from the clip after a jump. If it
-  fails, the unfiltered picture is used and the reason is logged under "Super Enhance". It hasn't been tried on a Mac
-  that supports it yet.
 - **Muting a transcript line splits around it.** Unmuting joins the pieces again if their other settings still match.
 - **Straighten undoes the lens's fisheye bend** in the whole video. `Lens` treats it as an ideal fisheye, which needs one
   number per camera: 122° across for the S1's front camera and 97° for the rear, fitted to long edges in frames from many

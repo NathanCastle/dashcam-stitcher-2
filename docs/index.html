@@ -122,7 +122,7 @@ footer{padding-block:28px;font-size:15px;color:var(--soft)}
       <h2>Share the drive, not the details</h2>
       <p class="soft">Dashcams print the time, and often your location, onto the picture. Blur that stamp or crop it out of the whole video with one click.</p>
       <p class="soft">Add your own blurs and blocks over license plates or house numbers, and text where you want it.</p>
-      <p class="soft">Editing, transcripts and export all happen on your Mac. There’s no account and nothing is uploaded.</p>
+      <p class="soft">Editing, transcripts and export all happen on your Mac. There’s no account and nothing is uploaded. See the <a href="privacy.html">privacy policy</a>.</p>
     </div>
     <img class="shot" src="images/blur-and-text.webp" width="2400" height="1250" alt="The editor with a text title, a blur over the back of a pickup truck, and a blur over the dashcam’s time stamp.">
   </div>
@@ -154,13 +154,9 @@ footer{padding-block:28px;font-size:15px;color:var(--soft)}
       <a class="button" href="https://github.com/NathanCastle/dashcam-stitcher-2/releases">Go to releases</a>
     </div>
     <div>
-      <h3>Opening it the first time</h3>
-      <p>The app isn’t signed with an Apple developer account yet, so macOS will warn you.</p>
-      <ol>
-        <li>Open the download and drag the app onto the Applications folder.</li>
-        <li>Open it once and dismiss the warning.</li>
-        <li>In System Settings, go to Privacy &amp; Security and choose Open Anyway.</li>
-      </ol>
+      <h3>Installing it</h3>
+      <p>Open the download and drag the app onto the Applications folder. It’s notarized by Apple.</p>
+      <p>To get new versions, choose Check for Updates in the Dashcam Stitcher menu, or let the app check for you.</p>
     </div>
   </div>
 </section>
@@ -169,6 +165,7 @@ footer{padding-block:28px;font-size:15px;color:var(--soft)}
   <div class="wrap">
     <h2 class="head">Release notes</h2>
     <div class="cols">
+      <!-- release-notes:start -->
       <div>
         <h3>Next version</h3>
         <p class="soft">Makes editing quicker, from the timeline, the transcript and the keyboard.</p>
@@ -177,11 +174,14 @@ footer{padding-block:28px;font-size:15px;color:var(--soft)}
           <li><strong>Mute a line in the transcript</strong> by clicking the speaker beside it. Click it again to bring the sound back.</li>
           <li><strong>Undo and Redo buttons</strong> are at the top left of the window.</li>
           <li><strong>More keyboard shortcuts.</strong> Rest the pointer on a button above the timeline to see its keys.</li>
-          <li><strong>Super Enhance</strong> cleans up grain and noise. It only appears on newer Macs that can do it, and makes playing and exporting slower.</li>
           <li><strong>Exporting fills the window</strong> and shows how long is left. Editing is locked until it finishes or you cancel.</li>
           <li>Canceling an export no longer gets stuck.</li>
+          <li>Playback no longer freezes when you turn off an effect, such as Enhance or Blur, while a video plays.</li>
           <li>Menus no longer flicker while a video plays.</li>
+          <li><strong>Updates itself.</strong> Choose Check for Updates in the Dashcam Stitcher menu, or let it check automatically. It asks first.</li>
+          <li><strong>Notarized by Apple</strong>, so macOS no longer blocks it the first time you open it.</li>
         </ul>
+        <p class="soft">If you’re upgrading, macOS may ask to let the app use data from the previous version, and you may need to choose your card or folder again. This is because the app is now signed with an Apple developer account.</p>
       </div>
       <div>
         <h3>2026.12.25</h3>
@@ -196,12 +196,13 @@ footer{padding-block:28px;font-size:15px;color:var(--soft)}
         <h3>2026.12.24</h3>
         <p class="soft">The first release.</p>
       </div>
+      <!-- release-notes:end -->
     </div>
   </div>
 </section>
 </main>
 
-<footer><div class="wrap">Dashcam Stitcher isn’t affiliated with Miofive or any other camera maker.</div></footer>
+<footer><div class="wrap">Dashcam Stitcher isn’t affiliated with Miofive or any other camera maker. <a href="privacy.html">Privacy policy</a></div></footer>
 
 <script>
 {
