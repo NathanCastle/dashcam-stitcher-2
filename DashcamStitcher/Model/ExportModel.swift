@@ -11,16 +11,20 @@ final class ExportModel {
         case failed(String)
     }
 
-    private(set) var state = State.idle
-    @ObservationIgnored private var task: Task<Void, Never>?
-
-    var isRunning: Bool {
-        if case .running = state { true } else { false }
+    private(set) var state = State.idle {
+        didSet { refresh() }
     }
+    /// Whether an export or its result is on screen. Stored, along with `isRunning`, because `state` changes with every bit
+    /// of progress and the menus would be rebuilt each time.
+    private(set) var isActive = false
+    private(set) var isRunning = false
+    private(set) var isCancelling = false
+    @ObservationIgnored private var task: Task<Void, Never>?
 
     func start(_ rendering: Rendering, plan: RenderPlan, to url: URL) {
         guard !isRunning else { return }
         let started = Date.now
+        isCancelling = false
         state = .running(progress: 0, started: started)
         let activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Exporting video")
@@ -45,9 +49,25 @@ final class ExportModel {
         }
     }
 
-    func cancel() { task?.cancel() }
+    func cancel() {
+        isCancelling = true
+        task?.cancel()
+    }
+
+    /// Waits until there's no export running.
+    func ended() async { await task?.value }
 
     func dismiss() {
         if !isRunning { state = .idle }
+    }
+
+    private func refresh() {
+        let (active, running) = switch state {
+        case .idle: (false, false)
+        case .running: (true, true)
+        case .finished, .failed: (true, false)
+        }
+        if active != isActive { isActive = active }
+        if running != isRunning { isRunning = running }
     }
 }

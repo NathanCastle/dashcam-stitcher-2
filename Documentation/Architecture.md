@@ -120,6 +120,8 @@ The preview renders at 1080p and export at the largest camera's size.
 
 `ExportModel` starts `VideoExporter`, which reads composed frames, fills gaps to keep exactly 30 fps, and writes HEVC video and AAC sound to a temporary file. The file only moves to its destination once it's complete.
 
+Meanwhile `ExportScreen` covers the window, and `EditorCommands` turns off the menus. Read `isActive` or `isRunning` there, not `state`, which changes with every bit of progress. The screen stays until the user closes the result.
+
 ### …the app looks through footage by itself
 
 Two models work through clips one at a time while the editor is open:

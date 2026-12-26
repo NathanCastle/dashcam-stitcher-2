@@ -6,6 +6,9 @@ struct DashcamStitcherApp: App {
     @State private var editor = EditorModel()
     @State private var browser = FootageBrowser()
     @State private var export = ExportModel()
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    #endif
 
     var body: some Scene {
         #if os(macOS)
@@ -20,6 +23,13 @@ struct DashcamStitcherApp: App {
 
     private var root: some View {
         RootView()
+            .locksWhileExporting()
+            #if os(macOS)
+            .task {
+                delegate.export = export
+                WindowsUndoKeys.start { !export.isActive }
+            }
+            #endif
             .environment(editor)
             .environment(browser)
             .environment(export)
@@ -48,9 +58,6 @@ struct RootView: View {
         #endif
         .task { await editor.restore() }
         .task { browser.watchForCards() }
-        #if os(macOS)
-        .task { WindowsUndoKeys.start() }
-        #endif
         .onChange(of: browser.sources.map(\.url)) {
             Task { await editor.findMissingRoots() }
         }

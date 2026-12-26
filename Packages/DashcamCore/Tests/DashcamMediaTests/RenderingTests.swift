@@ -470,3 +470,36 @@ func sampleStampsAreUnreadable() async throws {
         #expect(try camera(in: image, x: 0.85, y: 0.85) == mini, "at \(second)")
     }
 }
+
+/// Needs real footage, because it has sound. Stopping the picture used to leave the sound waiting for it forever.
+@Test(.enabled(if: FileManager.default.fileExists(atPath: samples.path)))
+func exportStopsPartWay() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    let root = FootageRoot(name: "Samples", bookmark: Data())
+    let found = FootageLibrary.organize(try await FootageScanner.scan(samples, rootID: root.id)).flatMap(\.moments)
+    let store = ClipStore()
+    await store.setRoot(root.id, url: samples)
+    var project = Project()
+    project.add(try await store.inspect(found) { _ in }.moments, roots: [root])
+    let plan = RenderPlan(project: project)
+    let rendering = try await Rendering.make(media: .init(plan: plan), project: project, store: store)
+
+    // It only sometimes got stuck, so once isn't enough.
+    for point in [0.02, 0.03, 0.04, 0.05] {
+        let output = fixture.folder.appending(path: "out.mp4")
+        let (progress, report) = AsyncStream.makeStream(of: Double.self)
+        let (ended, end) = AsyncStream.makeStream(of: Bool.self)
+        let export = Task {
+            do { try await VideoExporter.export(rendering, plan: plan, to: output) { report.yield($0) } } catch { end.yield(true) }
+            report.finish()
+        }
+        for await done in progress where done > point { break }
+        export.cancel()
+        let limit = Task { try await Task.sleep(for: .seconds(10)); end.yield(false) }
+        var stopped = ended.makeAsyncIterator()
+        #expect(await stopped.next() == true)
+        limit.cancel()
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+    }
+}

@@ -119,11 +119,13 @@ public enum VideoExporter {
         _ source: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>,
         into sink: AVAssetWriterInput.SampleBufferReceiver
     ) async throws {
+        // Even when stopping early. The writer holds back whichever of sound and picture is ahead, and one that's held back
+        // doesn't notice being cancelled, so it would wait forever for the other.
+        defer { sink.finish() }
         while let sample = try await source.next() {
             try Task.checkCancellation()
             try await sink.append(sample)
         }
-        sink.finish()
     }
 
     /// Writes a constant frame rate. The reader skips frames that repeat, which happens throughout
@@ -132,6 +134,8 @@ public enum VideoExporter {
         _ source: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>,
         into sink: AVAssetWriterInput.PixelBufferReceiver, frameCount: Int, progress: (Double) -> Void
     ) async throws {
+        // Even when stopping early, as in `pump`.
+        defer { sink.finish() }
         var next = 0
         var latest: CVReadOnlyPixelBuffer?
         func fill(upTo end: Int) async throws {
@@ -150,6 +154,5 @@ public enum VideoExporter {
             progress(Double(next) / Double(frameCount))
         }
         try await fill(upTo: frameCount)
-        sink.finish()
     }
 }
