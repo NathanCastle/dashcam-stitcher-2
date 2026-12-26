@@ -1,0 +1,30 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Dashcam Stitcher</title>
+        <item>
+            <title>2026.12.26</title>
+            <pubDate>Sat, 26 Dec 2026 00:45:33 -0500</pubDate>
+            <link>https://nathancastle.github.io/dashcam-stitcher-2/</link>
+            <sparkle:version>2</sparkle:version>
+            <sparkle:shortVersionString>2026.12.26</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Makes editing quicker, from the timeline, the transcript and the keyboard.
+
+- **Right-click the timeline** to move the playhead there and split, merge, hide, or choose the cameras and sound.
+- **Mute a line in the transcript** by clicking the speaker beside it. Click it again to bring the sound back.
+- **Undo and Redo buttons** are at the top left of the window.
+- **More keyboard shortcuts.** Rest the pointer on a button above the timeline to see its keys.
+- **Exporting fills the window** and shows how long is left. Editing is locked until it finishes or you cancel.
+- Canceling an export no longer gets stuck.
+- Playback no longer freezes when you turn off an effect, such as Enhance or Blur, while a video plays.
+- Menus no longer flicker while a video plays.
+- **Updates itself.** Choose Check for Updates in the Dashcam Stitcher menu, or let it check automatically. It asks first.
+- **Notarized by Apple**, so macOS no longer blocks it the first time you open it.
+
+If you’re upgrading, macOS may ask to let the app use data from the previous version, and you may need to choose your card or folder again. This is because the app is now signed with an Apple developer account.
+]]></description>
+            <enclosure url="https://github.com/NathanCastle/dashcam-stitcher-2/releases/download/2026.12.26/Dashcam-Stitcher-2026.12.26.dmg" length="5719796" type="application/octet-stream" sparkle:edSignature="p8Kvbtz6lm1gpxO+QHepM/ezM5vGhiFiZFMuG3BEGDU4UIhrSkMLr3vCUQp/I5ywwoCPhFtqj0qaH49R/pwDCA=="/>
+        </item>
+    </channel>
+</rss>
