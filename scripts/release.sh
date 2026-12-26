@@ -28,6 +28,14 @@ image=dist/Dashcam-Stitcher-$version.dmg
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 
+# limit <seconds> <command...>: stops the command and everything it started if it takes too long.
+limit() {
+  perl -e '$s = shift; $p = fork; if (!$p) { setpgrp; exec @ARGV; exit 127 }
+    $SIG{ALRM} = sub { print STDERR "stopped after $s seconds\n"; kill "KILL", -$p; exit 124 };
+    $SIG{INT} = $SIG{TERM} = sub { kill "KILL", -$p; exit 130 };
+    alarm $s; waitpid $p, 0; exit($? ? 1 : 0)' "$@"
+}
+
 prepare() {
   local new=${1:-}
   [[ $new =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}$ ]] || fail "give the version as a date, such as 2027.1.15"
@@ -85,7 +93,9 @@ check() {
 build() {
   check
   echo "Testing"
-  swift test --quiet --package-path Packages/DashcamCore
+  # Apple's video encoder sometimes stalls forever in the media tests, which normally take under a minute.
+  limit 180 swift test --quiet --package-path Packages/DashcamCore ||
+    fail "the tests failed, or took over 3 minutes. If they stalled, build again."
   echo "Building and notarizing"
   scripts/make-dmg.sh
   cp "$work/updates/appcast.xml" "$feed"
