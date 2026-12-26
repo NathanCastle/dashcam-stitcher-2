@@ -20,6 +20,8 @@ To debug in VS Code, press F5. The “example footage” configuration opens `ex
 
 ## Layout
 
+New to the code? Start with [Getting started](Documentation/Getting-Started.md), then read the [architecture guide](Documentation/Architecture.md).
+
 - `DashcamStitcher/`: the SwiftUI app. Files added here join the target automatically.
 - `Packages/DashcamCore/`: everything that works without a UI.
   - `DashcamCore`: filename parsing, pairing, the edit model, the render plan, and placing the transcript.

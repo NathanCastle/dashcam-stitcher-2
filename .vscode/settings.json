@@ -1,0 +1,6 @@
+{
+    // Lets the Swift extension find Packages/DashcamCore, so its tests appear in the Testing sidebar.
+    "swift.searchSubfoldersForPackages": true,
+    // The extension's default list, minus "Packages", which is exactly where our package is.
+    "swift.ignoreSearchingForPackagesInSubfolders": [".", ".build", "out", "bazel-out", "bazel-bin", "dist", "example_footage"]
+}
