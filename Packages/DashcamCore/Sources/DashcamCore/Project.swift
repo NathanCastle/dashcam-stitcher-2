@@ -182,12 +182,11 @@ public struct Project: Codable, Hashable, Sendable {
     public var stampRemoval = StampRemoval()
     public var enhancement = Enhancement()
     public var straightening = Straightening()
-    public var noiseReduction = NoiseReduction()
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case roots, moments, segments, enhancement, straightening, noiseReduction
+        case roots, moments, segments, enhancement, straightening
         /// Named before cropping was an option.
         case stampRemoval = "stampBlur"
     }

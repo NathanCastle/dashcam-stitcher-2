@@ -22,7 +22,6 @@ struct Shortcut: Hashable {
     static let addBlur = Self(key: "b", modifiers: [.command, .control])
     static let addBlock = Self(key: "k", modifiers: [.command, .control])
     static let enhance = Self(key: "e", modifiers: [.command, .shift])
-    static let superEnhance = Self(key: "e", modifiers: [.command, .option])
     static let straighten = Self(key: "l", modifiers: [.command, .shift])
     static let blurStamp = Self(key: "b", modifiers: [.command, .shift])
     static let cropStamp = Self(key: "k", modifiers: [.command, .shift])

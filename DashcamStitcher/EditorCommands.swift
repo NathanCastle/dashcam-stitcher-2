@@ -94,12 +94,6 @@ struct EditorCommands: Commands {
                     get: { editor.project.enhancement.isOn }, set: { _ in editor.toggleEnhancement() }))
                     .keyboardShortcut(.enhance)
                     .disabled(editor.project.isEmpty)
-                if editor.canSuperEnhance {
-                    Toggle("Super Enhance", isOn: Binding(
-                        get: { editor.project.noiseReduction.isOn }, set: { _ in editor.toggleSuperEnhance() }))
-                        .keyboardShortcut(.superEnhance)
-                        .disabled(editor.project.isEmpty)
-                }
                 Toggle("Straighten Lines", isOn: Binding(
                     get: { editor.project.straightening.isOn }, set: { _ in editor.toggleStraightening() }))
                     .keyboardShortcut(.straighten)

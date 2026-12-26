@@ -110,9 +110,7 @@ sequenceDiagram
 `Rendering.videoComposition` chooses between two compositors:
 
 - **AVFoundation's own**, when the picture only needs placing. It's the quickest.
-- **`EffectCompositor`**, when anything needs blurring, cropping, straightening, enhancing, cleaning or drawing. It uses Core Image. The order matters: remove noise, enhance, blur the stamp, straighten, add the mini view, then draw annotations.
-
-Removing noise (Super Enhance) needs neighbouring frames as well as the current one. The `NoiseReducer` actor keeps them, and `EffectCompositor` gives it frames one at a time, in order. It only works on some Macs, so check `NoiseReducer.isAvailable`.
+- **`EffectCompositor`**, when anything needs blurring, cropping, straightening, enhancing or drawing. It uses Core Image. The order matters: enhance, blur the stamp, straighten, add the mini view, then draw annotations.
 
 The preview renders at 1080p and export at the largest camera's size.
 
@@ -136,7 +134,7 @@ Results are stored by clip, not by timeline position. `Project.transcript(from:)
 ## Who does the work, and where
 
 - **The main actor** runs views and app models. The app target makes this the default, so you won't see `@MainActor` written on them.
-- **Actors** protect shared caches: `ClipStore` (opened files), `NoiseReducer` (recent frames), `ThumbnailLoader` (stills) and `ColorMeter` (brightness).
+- **Actors** protect shared caches: `ClipStore` (opened files), `ThumbnailLoader` (stills) and `ColorMeter` (brightness).
 - **`@concurrent` functions** run away from the main actor: scanning, building compositions, exporting and analysis.
 - **`nonisolated(unsafe)`** marks AVFoundation objects the compiler can't prove are safe to share. Each use needs a real reason, so avoid adding more.
 

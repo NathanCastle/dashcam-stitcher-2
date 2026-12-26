@@ -9,20 +9,8 @@ public struct Enhancement: Codable, Hashable, Sendable {
     public init() {}
 }
 
-/// Cleans up noise by comparing neighbouring frames, throughout the video. Only some devices can do it, and the rest
-/// leave the picture as it is.
-public struct NoiseReduction: Codable, Hashable, Sendable {
-    public var isOn = false
-
-    public init() {}
-}
-
-// Lets edits saved before these existed still open.
+// Lets edits saved before this existed still open.
 extension KeyedDecodingContainer {
-    func decode(_ type: NoiseReduction.Type, forKey key: Key) throws -> NoiseReduction {
-        try decodeIfPresent(type, forKey: key) ?? NoiseReduction()
-    }
-
     func decode(_ type: Enhancement.Type, forKey key: Key) throws -> Enhancement {
         try decodeIfPresent(type, forKey: key) ?? Enhancement()
     }

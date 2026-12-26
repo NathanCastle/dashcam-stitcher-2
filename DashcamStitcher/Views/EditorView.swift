@@ -52,9 +52,6 @@ struct EditorView: View {
             ToolbarSpacer(.flexible)
             #endif
             ToolbarItem(placement: .primaryAction) { EnhanceControl(isCompact: isNarrow) }
-            if editor.canSuperEnhance {
-                ToolbarItem(placement: .primaryAction) { SuperEnhanceControl(isCompact: isNarrow) }
-            }
             if editor.project.canStraighten {
                 ToolbarItem(placement: .primaryAction) { StraightenControl(isCompact: isNarrow) }
             }
@@ -107,7 +104,7 @@ extension EditorView {
     /// Whether the toolbar has to be tighter for Export to fit. Enhance and Straighten each add a slider once they're on.
     private var isNarrow: Bool {
         let sliders = [editor.project.enhancement.isOn, editor.project.straightening.isOn].count { $0 }
-        return width < (editor.canSuperEnhance ? 1120 : 1000) + 90 * CGFloat(sliders)
+        return width < 1000 + 90 * CGFloat(sliders)
     }
 
     private var job: TranscriptModel.Job {

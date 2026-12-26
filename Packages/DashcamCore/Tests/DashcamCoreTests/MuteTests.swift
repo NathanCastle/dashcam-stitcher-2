@@ -125,14 +125,3 @@ private func shape(_ project: Project) -> [String] {
     project.toggleSound(of: id)
     #expect(project.segments[0].settings.audio == .camera(.a))
 }
-
-@Test func noiseReductionReachesThePlanAndSurvivesSaving() throws {
-    var project = project()
-    var saved = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(project)) as? [String: Any])
-    saved["noiseReduction"] = nil
-    #expect(try JSONDecoder().decode(Project.self, from: JSONSerialization.data(withJSONObject: saved)) == project)
-    #expect(RenderPlan(project: project).slices.allSatisfy { !$0.reducesNoise })
-    project.noiseReduction.isOn = true
-    #expect(RenderPlan(project: project).slices.allSatisfy { $0.reducesNoise })
-    #expect(try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project)) == project)
-}

@@ -399,13 +399,6 @@ final class EditorModel {
         preview { $0.enhancement.strength = strength }
     }
 
-    /// Whether this device can compare frames to clean up noise.
-    let canSuperEnhance = NoiseReducer.isAvailable
-
-    func toggleSuperEnhance() {
-        edit(project.noiseReduction.isOn ? "Turn Off Super Enhance" : "Super Enhance") { $0.noiseReduction.isOn.toggle() }
-    }
-
     // MARK: Lens
 
     func toggleStraightening() {
@@ -587,6 +580,9 @@ final class EditorModel {
                 if self.wantsAnotherSeek {
                     self.wantsAnotherSeek = false
                     self.seek()
+                } else if self.isPlaying, self.player.rate == 0 {
+                    // AVFoundation sometimes stops the player when the last effect is turned off.
+                    self.player.play()
                 }
             }
         }
