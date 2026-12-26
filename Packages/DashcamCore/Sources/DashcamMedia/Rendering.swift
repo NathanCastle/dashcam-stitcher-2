@@ -38,6 +38,8 @@ public struct Rendering: Sendable {
     /// Needed to enhance colours. Footage without any keeps its original ones.
     public var levels: ColorMeter.Levels = [:]
     private let clips: [Int: [Camera: ClipStore.LoadedClip]]
+    /// How late each clip starts in its moment, in frames.
+    private let delays: [Int: [Camera: Int]]
     private let audioTrackIDs: Set<CMPersistentTrackID>
 
     static func time(_ frames: Int) -> CMTime {
@@ -91,7 +93,8 @@ public struct Rendering: Sendable {
         guard let asset = composition.copy() as? AVComposition else { throw ClipStore.Failure.unavailable }
         return Rendering(
             asset: asset, fullSize: CGSize(width: (height * 16 / 9).rounded() * 2, height: height.rounded() * 2),
-            clips: clips, audioTrackIDs: audioTrackIDs)
+            clips: clips, delays: clips.keys.reduce(into: [:]) { $0[$1] = project.moments[$1].clips.mapValues(\.delay) },
+            audioTrackIDs: audioTrackIDs)
     }
 
     private static func append(
@@ -109,6 +112,7 @@ public struct Rendering: Sendable {
         // AVFoundation's own compositor can only lay pictures out, but it's the quickest at that.
         let needsEffects = plan.slices.contains {
             !$0.stampBlurs.isEmpty || !$0.crops.isEmpty || !$0.lenses.isEmpty || !$0.annotations.isEmpty
+                || ($0.reducesNoise && NoiseReducer.isAvailable)
                 || ($0.enhancement > 0 && !levels.isEmpty)
         }
         let instructions: [any AVVideoCompositionInstructionProtocol] =
@@ -170,6 +174,7 @@ public struct Rendering: Sendable {
             guard slice.enhancement > 0, let levels = levels[slice.momentIndex]?[camera] else { return nil }
             return ColorGrade(levels: levels, strength: slice.enhancement)
         }
+        let reducesNoise = NoiseReducer.isAvailable
         return plan.slices.map { slice in
             // From back to front.
             var pictures: [(Camera, CGRect)] = [(slice.fullscreen, frame)]
@@ -183,7 +188,10 @@ public struct Rendering: Sendable {
                         trackID: Self.videoTrackID(camera), transform: fitted.transform, frame: fitted.rect,
                         lens: fitted.warp,
                         blur: slice.stampBlurs[camera].map { $0.rect(in: fitted.warp?.picture ?? fitted.rect) },
-                        colors: grade(for: camera, in: slice))
+                        colors: grade(for: camera, in: slice),
+                        noise: slice.reducesNoise && reducesNoise ? .init(
+                            clip: clip,
+                            shift: Self.time(slice.sourceOffset - (delays[slice.momentIndex]?[camera] ?? 0) - slice.outputStart)) : nil)
                 },
                 annotations: slice.annotations.compactMap { annotation in
                     let rect = annotation.region.rect(in: frame)

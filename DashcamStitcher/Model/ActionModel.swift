@@ -27,7 +27,8 @@ final class ActionModel {
     }
 
     private(set) var status = Status.waiting
-    private(set) var found: [ClipLocation: ClipAction] = [:]
+    private(set) var found: [ClipLocation: ClipAction] = [:] { didSet { onFound?() } }
+    @ObservationIgnored var onFound: (() -> Void)?
 
     private let store: ClipStore
     @ObservationIgnored private var hasLoaded = false

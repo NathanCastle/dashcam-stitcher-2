@@ -20,7 +20,7 @@ struct SegmentBar: View {
 
             HStack(spacing: 14) {
                 Picker("Sound", selection: Binding(
-                    get: { settings.audio }, set: { audio in editor.updateSettings("Change Sound") { $0.audio = audio } })
+                    get: { settings.audio }, set: { editor.setSound($0) })
                 ) {
                     ForEach(cameras, id: \.self) { camera in
                         Label(cameras.count == 1 ? "Sound On" : "Sound from \(camera.rawValue)", systemImage: "speaker.wave.2")
@@ -31,6 +31,7 @@ struct SegmentBar: View {
                 .labelsHidden()
                 .fixedSize()
                 .disabled(settings.isHidden)
+                .shortcutHint("Sound", "Mute or unmute this segment", .mute)
 
                 ViewThatFits(in: .horizontal) {
                     applyButton
@@ -47,12 +48,13 @@ struct SegmentBar: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .frame(minWidth: 70, maxWidth: 130)
-                .help("Zoom the timeline")
+                .shortcutHint("Zoom", "Show more or less of the timeline", .zoomIn, .zoomOut)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .showsShortcutHints()
     }
 
     private var cameras: [Camera] { editor.plan.cameras }
@@ -61,31 +63,33 @@ struct SegmentBar: View {
         Button("Apply to Rest", systemImage: "arrow.right.to.line") { editor.applySettingsToLater() }
             .fixedSize()
             .disabled(!editor.canApplySettingsToLater)
-            .help("Use this segment’s cameras, mini view and sound for every segment after it")
+            .shortcutHint("Apply to Rest", "Use these cameras and sound for every later segment", .applyToRest)
     }
 
     private func editButtons(_ settings: SegmentSettings) -> some View {
         HStack(spacing: 6) {
             Button("Split", systemImage: "scissors") { editor.split() }
                 .disabled(!editor.canSplit)
-                .help("Split at the playhead (⌘B)")
+                .shortcutHint("Split", "Cut at the playhead", .split)
             Button("Merge", systemImage: "arrow.right.and.line.vertical.and.arrow.left") { editor.merge() }
                 .disabled(!editor.canMerge)
-                .help("Remove the split nearest the playhead, keeping this segment’s settings (⌘J)")
+                .shortcutHint("Merge", "Remove the split nearest the playhead", .merge)
             Button("Duplicate", systemImage: "plus.square.on.square") { editor.duplicate() }
-                .help("Play this footage again, with its own settings (⌘D)")
+                .shortcutHint("Duplicate", "Play this footage again, with its own settings", .duplicate)
             Button(settings.isHidden ? "Show" : "Hide", systemImage: settings.isHidden ? "eye" : "eye.slash") {
-                editor.updateSettings(settings.isHidden ? "Show" : "Hide") { $0.isHidden.toggle() }
+                editor.toggleHidden()
             }
-            .help(settings.isHidden ? "Put this segment back in the video" : "Leave this segment out of the video")
+            .shortcutHint(
+                settings.isHidden ? "Show" : "Hide",
+                settings.isHidden ? "Put this segment back in the video" : "Leave this segment out of the video", .hide)
             Menu("Add", systemImage: "plus.viewfinder") { AnnotationButtons() }
                 .fixedSize()
                 .disabled(settings.isHidden)
-                .help("Add text, a blur or a block to this segment")
+                .shortcutHint("Add", "Put text, a blur or a block on this segment", .addText)
             Button("Delete", systemImage: "trash") { editor.deleteSegment() }
                 .labelStyle(.iconOnly)
                 .disabled(editor.project.segments.count < 2)
-                .help("Remove this segment from the timeline (⌫)")
+                .shortcutHint("Delete", "Remove this segment from the timeline", .delete)
         }
     }
 
@@ -95,44 +99,36 @@ struct SegmentBar: View {
         let mini = settings.showsMini ? settings.miniCamera(from: cameras) : nil
         if cameras.count == 2 {
             HStack(spacing: 4) {
-                ForEach(LayoutChoice.all(for: cameras), id: \.self) { choice in
+                ForEach(Array(LayoutChoice.all(for: cameras).enumerated()), id: \.element) { index, choice in
                     let isSelected = choice == LayoutChoice(fullscreen: settings.fullscreen, mini: mini)
-                    Button { setLayout(choice) } label: { LayoutIcon(choice: choice, isSelected: isSelected) }
+                    Button { editor.setLayout(choice) } label: { LayoutIcon(choice: choice, isSelected: isSelected) }
                         .buttonStyle(.plain)
-                        .help(choice.name)
                         .accessibilityLabel(choice.name)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .shortcutHint(choice.name, nil, .layout(index))
                 }
             }
         } else if cameras.count > 2 {
             HStack(spacing: 8) {
                 Picker("Main picture", selection: Binding(
                     get: { settings.fullscreen },
-                    set: { setLayout(LayoutChoice(fullscreen: $0, mini: mini == $0 ? settings.fullscreen : mini)) })
+                    set: { editor.setLayout(.init(fullscreen: $0, mini: mini == $0 ? settings.fullscreen : mini)) })
                 ) {
                     ForEach(cameras, id: \.self) { Text($0.name).tag($0) }
                 }
-                .help("The camera that fills the frame")
+                .shortcutHint("Main Picture", "The camera that fills the frame", .layout(0))
                 Picker("Mini view", selection: Binding(
-                    get: { mini }, set: { setLayout(LayoutChoice(fullscreen: settings.fullscreen, mini: $0)) })
+                    get: { mini }, set: { editor.setLayout(.init(fullscreen: settings.fullscreen, mini: $0)) })
                 ) {
                     Text("No Mini View").tag(Camera?.none)
                     ForEach(cameras.filter { $0 != settings.fullscreen }, id: \.self) {
                         Text("Mini \($0.rawValue)").tag(Camera?.some($0))
                     }
                 }
-                .help("The camera in the mini view")
+                .shortcutHint("Mini View", "The camera in the corner", .mini(0))
             }
             .labelsHidden()
             .fixedSize()
-        }
-    }
-
-    private func setLayout(_ choice: LayoutChoice) {
-        editor.updateSettings("Change Layout") {
-            $0.fullscreen = choice.fullscreen
-            $0.showsMini = choice.mini != nil
-            if let mini = choice.mini { $0.miniCamera = mini }
         }
     }
 }
@@ -144,21 +140,6 @@ struct AnnotationButtons: View {
         Button("Text", systemImage: "textformat") { editor.addAnnotation(.text("Text")) }
         Button("Blur", systemImage: "drop.halffull") { editor.addAnnotation(.blur) }
         Button("Block", systemImage: "rectangle.fill") { editor.addAnnotation(.block) }
-    }
-}
-
-private struct LayoutChoice: Hashable {
-    let fullscreen: Camera
-    let mini: Camera?
-
-    /// Each camera alone, then each with the other as the mini view.
-    static func all(for cameras: [Camera]) -> [Self] {
-        cameras.map { Self(fullscreen: $0, mini: nil) }
-            + cameras.flatMap { main in cameras.filter { $0 != main }.map { Self(fullscreen: main, mini: $0) } }
-    }
-
-    var name: String {
-        mini.map { "\(fullscreen.name) with mini \($0.rawValue)" } ?? fullscreen.name
     }
 }
 

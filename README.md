@@ -46,6 +46,11 @@ New to the code? Start with [Getting started](Documentation/Getting-Started.md),
 - **Enhance grades each camera once per drive.** `ColorMeter` measures a few stills across the drive and `ColorGrade`
   turns the levels into one colour table, so the picture never pulses. Dark footage gets a gentler version, which hasn't
   been tried on real night footage. Timeline stills keep their original colours.
+- **Super Enhance removes noise** with Apple's `VTTemporalNoiseFilter`, on Macs that have it. The filter compares each
+  frame with its neighbours, so `NoiseReducer` keeps the last few and reads the rest from the clip after a jump. If it
+  fails, the unfiltered picture is used and the reason is logged under "Super Enhance". It hasn't been tried on a Mac
+  that supports it yet.
+- **Muting a transcript line splits around it.** Unmuting joins the pieces again if their other settings still match.
 - **Straighten undoes the lens's fisheye bend** in the whole video. `Lens` treats it as an ideal fisheye, which needs one
   number per camera: 122° across for the S1's front camera and 97° for the rear, fitted to long edges in frames from many
   clips. Other dashcams' lenses aren't known, so the control is hidden for them. Straightening loses some of the sides and

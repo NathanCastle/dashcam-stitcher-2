@@ -42,6 +42,11 @@ struct ImportView: View {
         ) { result in
             if let urls = try? result.get() { browser.open(urls) }
         }
+        .onChange(of: editor.wantsFilePicker) {
+            guard editor.wantsFilePicker else { return }
+            editor.wantsFilePicker = false
+            choose()
+        }
         .fileDialogDefaultDirectory(suggestedFolder)
         .fileDialogConfirmationLabel("Open")
     }

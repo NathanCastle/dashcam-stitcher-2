@@ -36,7 +36,15 @@ struct TimelineView: View {
                 .contentShape(.rect)
                 .gesture(
                     DragGesture(minimumDistance: 0)
-                        .onChanged { editor.move(to: Int($0.location.x / scale)) })
+                        .onChanged { editor.scrub(to: Int($0.location.x / scale)) }
+                        .onEnded { _ in editor.finishScrubbing() })
+                #if os(macOS)
+                .overlay {
+                    RightClickMenu { SegmentMenuItems(isContextual: true).environment(editor) } onOpen: {
+                        editor.stop(at: Int($0.x / scale))
+                    }
+                }
+                #endif
                 .padding(.horizontal, Self.inset)
             }
             .scrollPosition($position)

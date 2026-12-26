@@ -23,6 +23,8 @@ public struct RenderPlan: Hashable, Sendable {
         public let crops: [Camera: Region]
         /// How much to enhance the colours. 0 leaves them alone.
         public let enhancement: Double
+        /// Whether to compare frames to clean up noise.
+        public let reducesNoise: Bool
         /// How much to straighten each camera's picture. Only has cameras that are showing and need it.
         public let lenses: [Camera: Lens]
         public let annotations: [Annotation]
@@ -92,6 +94,7 @@ public struct RenderPlan: Hashable, Sendable {
                     stampBlurs: stampBlurs,
                     crops: crops,
                     enhancement: project.enhancement.isOn ? project.enhancement.strength : 0,
+                    reducesNoise: project.noiseReduction.isOn,
                     lenses: lenses,
                     annotations: settings.annotations))
                 consumed += count

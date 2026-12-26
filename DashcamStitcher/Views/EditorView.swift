@@ -4,22 +4,19 @@ import UniformTypeIdentifiers
 
 struct EditorView: View {
     @Environment(EditorModel.self) private var editor
-    @State private var isAddingFootage = false
-    @State private var isConfirmingStartOver = false
-    @State private var zoom = 0.0
-    /// Whether the toolbar has to be tighter for Export to fit.
-    @State private var isNarrow = false
+    @State private var width = CGFloat.infinity
     @AppStorage("showsTranscript") private var showsTranscript = true
     @AppStorage("showsAction") private var showsAction = true
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
+        @Bindable var editor = editor
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     Group {
                         if let root = editor.missingRoots.first {
-                            MissingFootageView(root: root, startOver: { isConfirmingStartOver = true })
+                            MissingFootageView(root: root, startOver: { editor.isConfirmingStartOver = true })
                         } else {
                             PreviewView()
                         }
@@ -38,26 +35,34 @@ struct EditorView: View {
                 }
             }
             Divider()
-            SegmentBar(zoom: $zoom)
-            TimelineView(zoom: $zoom)
+            // In front, so its shortcut hints can cover what's above.
+            SegmentBar(zoom: $editor.zoom).zIndex(1)
+            TimelineView(zoom: $editor.zoom)
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width < 1020 } action: { isNarrow = $0 }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                Button("Add Footage", systemImage: "plus") { isAddingFootage = true }
-                    .help("Add more footage")
-                Button("Start Over", systemImage: "trash") { isConfirmingStartOver = true }
-                    .help("Clear the timeline and choose new footage")
+                Button("Add Footage", systemImage: "plus") { editor.isAddingFootage = true }
+                    .help("Add more footage (\(Shortcut.addFootage.symbols))")
+                Button("Start Over", systemImage: "trash") { editor.isConfirmingStartOver = true }
+                    .help("Clear the timeline and choose new footage (\(Shortcut.startOver.symbols))")
             }
+            ToolbarItemGroup(placement: .navigation) { UndoButtons() }
             #if os(macOS)
             ToolbarSpacer(.flexible)
             #endif
             ToolbarItem(placement: .primaryAction) { EnhanceControl(isCompact: isNarrow) }
+            if editor.canSuperEnhance {
+                ToolbarItem(placement: .primaryAction) { SuperEnhanceControl(isCompact: isNarrow) }
+            }
             if editor.project.canStraighten {
                 ToolbarItem(placement: .primaryAction) { StraightenControl(isCompact: isNarrow) }
             }
-            ToolbarItem(placement: .primaryAction) {
-                StampPicker()
+            // Separate items, because the toolbar doesn't measure one again when its content changes size.
+            if isNarrow {
+                ToolbarItem(placement: .primaryAction) { StampPicker(isCompact: true) }
+            } else {
+                ToolbarItem(placement: .primaryAction) { StampPicker(isCompact: false) }
             }
             ToolbarItem(placement: .primaryAction) { ExportButton() }
             ToolbarItem(placement: .primaryAction) {
@@ -82,13 +87,13 @@ struct EditorView: View {
         ) {
             TranscriptView().presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $isAddingFootage) {
-            ImportView(onDone: { isAddingFootage = false })
+        .sheet(isPresented: $editor.isAddingFootage) {
+            ImportView(onDone: { editor.isAddingFootage = false })
                 #if os(macOS)
                 .frame(width: 680, height: 520)
                 #endif
         }
-        .confirmationDialog("Start over with new footage?", isPresented: $isConfirmingStartOver) {
+        .confirmationDialog("Start over with new footage?", isPresented: $editor.isConfirmingStartOver) {
             Button("Start Over", role: .destructive) { editor.startOver() }
         } message: {
             Text("This clears your edits. Your original footage isn’t changed.")
@@ -97,7 +102,13 @@ struct EditorView: View {
 }
 
 extension EditorView {
-    private var hasTranscript: Bool { editor.transcript.status != .unsupported }
+    private var hasTranscript: Bool { editor.transcript.isSupported }
+
+    /// Whether the toolbar has to be tighter for Export to fit. Enhance and Straighten each add a slider once they're on.
+    private var isNarrow: Bool {
+        let sliders = [editor.project.enhancement.isOn, editor.project.straightening.isOn].count { $0 }
+        return width < (editor.canSuperEnhance ? 1120 : 1000) + 90 * CGFloat(sliders)
+    }
 
     private var job: TranscriptModel.Job {
         .init(
@@ -110,13 +121,32 @@ extension EditorView {
     }
 }
 
+/// Undo and redo, which say what they'll change.
+private struct UndoButtons: View {
+    @Environment(EditorModel.self) private var editor
+
+    var body: some View {
+        Button("Undo", systemImage: "arrow.uturn.backward") { editor.undo() }
+            .disabled(editor.undoTitle == nil)
+            .help("\(editor.undoTitle ?? "Undo") (⌘Z)")
+        Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }
+            .disabled(editor.redoTitle == nil)
+            .help("\(editor.redoTitle ?? "Redo") (⇧⌘Z)")
+    }
+}
+
 /// Two ways to get rid of what the dashcam prints on the picture, or neither.
 private struct StampPicker: View {
+    let isCompact: Bool
     @Environment(EditorModel.self) private var editor
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("Logo and Time").foregroundStyle(.secondary)
+            Group {
+                if isCompact { Image(systemName: "clock") } else { Text("Logo and Time") }
+            }
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
             Picker("Logo and Time", selection: Binding(
                 get: { editor.project.stampRemoval.method }, set: { editor.setStampRemoval($0) })
             ) {

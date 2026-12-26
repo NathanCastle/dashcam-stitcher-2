@@ -25,7 +25,11 @@ final class TranscriptModel {
         var attempt: Int
     }
 
-    private(set) var status = Status.checking
+    private(set) var status = Status.checking {
+        didSet { if isSupported != (status != .unsupported) { isSupported.toggle() } }
+    }
+    /// Kept apart from `status`, which changes with every clip, so the menus only change when this does.
+    private(set) var isSupported = true
     private(set) var spoken: [ClipLocation: [SpokenLine]] = [:]
     private(set) var attempt = 0
     /// Set to move the cursor to the search field.

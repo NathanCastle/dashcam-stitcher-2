@@ -92,6 +92,8 @@ final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol, 
         let lens: LensWarp?
         let blur: CGRect?
         let colors: ColorGrade?
+        /// Set to clean up noise, which needs the frames before and after.
+        let noise: FrameSource?
     }
 
     enum Drawing: Sendable {
@@ -122,6 +124,28 @@ final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol, 
 final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
     enum Failure: Error { case noBuffer }
 
+    private struct Job: Sendable {
+        let request: AVAsynchronousVideoCompositionRequest
+        let batch: Int
+    }
+
+    /// Frames that need their neighbours, which have to be drawn in order.
+    private let jobs: AsyncStream<Job>.Continuation
+    private let reducer = NoiseReducer()
+    /// Goes up when AVFoundation no longer wants the frames it has asked for.
+    private let batch = Mutex(0)
+
+    override init() {
+        let (waiting, jobs) = AsyncStream.makeStream(of: Job.self)
+        self.jobs = jobs
+        super.init()
+        Task(priority: .userInitiated) { [weak self] in
+            for await job in waiting { await self?.drawInOrder(job) }
+        }
+    }
+
+    deinit { jobs.finish() }
+
     private static let pixels: [String: any Sendable] = [
         kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange],
         kCVPixelBufferMetalCompatibilityKey as String: true,
@@ -134,7 +158,32 @@ final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
 
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
+    func cancelAllPendingVideoCompositionRequests() { batch.withLock { $0 += 1 } }
+
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
+        let instruction = request.videoCompositionInstruction as? EffectInstruction
+        if instruction?.pictures.contains(where: { $0.noise != nil }) == true {
+            jobs.yield(Job(request: request, batch: batch.withLock(\.self)))
+        } else {
+            finish(request, cleaned: [:])
+        }
+    }
+
+    private func drawInOrder(_ job: Job) async {
+        guard job.batch == batch.withLock(\.self), let instruction = job.request.videoCompositionInstruction as? EffectInstruction
+        else { return job.request.finishCancelledRequest() }
+        var cleaned: [CMPersistentTrackID: VideoFrame] = [:]
+        for picture in instruction.pictures {
+            guard let source = picture.noise, let buffer = job.request.sourceFrame(byTrackID: picture.trackID) else { continue }
+            let frame = VideoFrame(buffer: buffer, time: job.request.compositionTime + source.shift)
+            cleaned[picture.trackID] = await reducer.clean(frame, of: source, track: picture.trackID)
+        }
+        // Frames are large, so let go of each one straight away.
+        autoreleasepool { finish(job.request, cleaned: cleaned) }
+    }
+
+    /// - Parameter cleaned: Pictures to use in place of the originals, by track.
+    private func finish(_ request: AVAsynchronousVideoCompositionRequest, cleaned: [CMPersistentTrackID: VideoFrame]) {
         guard let instruction = request.videoCompositionInstruction as? EffectInstruction,
               let output = request.renderContext.newPixelBuffer()
         else { return request.finish(with: Failure.noBuffer) }
@@ -145,7 +194,7 @@ final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
         for picture in instruction.pictures {
             guard let source = request.sourceFrame(byTrackID: picture.trackID) else { continue }
             colorSpace = colorSpace ?? CVBufferCopyAttachment(source, kCVImageBufferCGColorSpaceKey, nil)
-            let placed = draw(source, as: picture, height: bounds.height)
+            let placed = draw(source, cleaned: cleaned[picture.trackID]?.buffer, as: picture, height: bounds.height)
             image = picture.lens == nil
                 ? placed.composited(over: image) : LensWarp.layer(placed, in: placed.extent, over: image)
         }
@@ -168,8 +217,16 @@ final class EffectCompositor: NSObject, AVVideoCompositing, Sendable {
         request.finish(withComposedVideoFrame: output)
     }
 
-    private func draw(_ source: CVPixelBuffer, as picture: EffectInstruction.Picture, height: Double) -> CIImage {
-        let raw = CIImage(cvPixelBuffer: source, options: [.colorSpace: NSNull()])
+    private func draw(
+        _ source: CVPixelBuffer, cleaned: CVPixelBuffer?, as picture: EffectInstruction.Picture, height: Double
+    ) -> CIImage {
+        var raw = CIImage(cvPixelBuffer: cleaned ?? source, options: [.colorSpace: NSNull()])
+        // The noise filter may only handle smaller pictures.
+        let width = Double(CVPixelBufferGetWidth(source))
+        if raw.extent.width != width {
+            raw = raw.transformed(by: .init(
+                scaleX: width / raw.extent.width, y: Double(CVPixelBufferGetHeight(source)) / raw.extent.height))
+        }
         // Core Image measures from the bottom left, and layouts from the top left.
         let transform = CGAffineTransform(scaleX: 1, y: -1)
             .concatenating(.init(translationX: 0, y: raw.extent.height))

@@ -75,12 +75,16 @@ private struct TranscriptLines: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(shown) { entry in
-                        Button { onChoose(entry) } label: {
-                            TranscriptRow(entry: entry, search: search, isCurrent: entry.id == current)
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            Button { onChoose(entry) } label: { TranscriptRow(entry: entry, search: search, isCurrent: entry.id == current) }
+                            MuteButton(entry: entry)
                         }
                         .buttonStyle(.plain)
+                        .background(
+                            entry.id == current ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
                         #if os(macOS)
                         .contextMenu {
+                            Button(entry.isMuted ? "Unmute Line" : "Mute Line") { editor.toggleSound(of: entry) }
                             Button("Copy") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(entry.text, forType: .string)
@@ -97,6 +101,27 @@ private struct TranscriptLines: View {
                 withAnimation { scroller.scrollTo(current, anchor: .center) }
             }
         }
+    }
+}
+
+/// Silences one line, and brings it back.
+private struct MuteButton: View {
+    let entry: TranscriptEntry
+    @Environment(EditorModel.self) private var editor
+    @State private var isHovering = false
+
+    var body: some View {
+        let name = entry.isMuted ? "Unmute Line" : "Mute Line"
+        Button(name, systemImage: entry.isMuted ? "speaker.slash.fill" : "speaker.wave.2") { editor.toggleSound(of: entry) }
+            .labelStyle(.iconOnly)
+            .font(.caption)
+            .foregroundStyle(entry.isMuted ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .frame(width: 24, height: 22)
+            .background(.quaternary.opacity(isHovering ? 1 : 0), in: .rect(cornerRadius: 5))
+            .contentShape(.rect)
+            .onHover { isHovering = $0 }
+            .padding(.trailing, 4)
+            .help(entry.isMuted ? "Bring back this line’s sound" : "Silence this line in the video")
     }
 }
 
@@ -119,10 +144,9 @@ private struct TranscriptRow: View {
                     .accessibilityLabel("Hidden from the video")
             }
         }
-        .opacity(entry.isHidden ? 0.5 : 1)
+        .opacity(entry.isHidden || entry.isMuted ? 0.5 : 1)
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(isCurrent ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
         .contentShape(.rect)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }

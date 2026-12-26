@@ -36,8 +36,10 @@ public struct SpokenLine: Codable, Hashable, Sendable {
 /// A line where it plays on the timeline.
 public struct TranscriptEntry: Hashable, Identifiable, Sendable {
     public struct ID: Hashable, Sendable {
-        let segment: UUID
+        /// Where it is in the footage, and which use of that footage this is. Splitting changes neither, so a list of
+        /// lines stays put.
         let sourceFrame: Int
+        let use: Int
     }
 
     public let id: ID
@@ -45,6 +47,16 @@ public struct TranscriptEntry: Hashable, Identifiable, Sendable {
     public let text: String
     /// Whether it's left out of the video.
     public let isHidden: Bool
+    /// Whether its segment is muted.
+    public let isMuted: Bool
+    let segmentID: UUID
+    /// The footage it's in, without any that belongs to another segment.
+    let sourceRange: Range<Int>
+
+    /// Whether it's being said at a timeline frame.
+    public func contains(_ frame: Int) -> Bool {
+        (timelineFrame..<timelineFrame + sourceRange.count).contains(frame)
+    }
 }
 
 extension Moment {
@@ -57,29 +69,36 @@ extension Moment {
 extension Project {
     /// Everything said, in timeline order. Footage used twice has its lines twice, and removed footage has none.
     public func transcript(from spoken: [ClipLocation: [SpokenLine]]) -> [TranscriptEntry] {
-        var lines: [(start: Int, middle: Int, text: String)] = []
+        var lines: [(start: Int, middle: Int, end: Int, text: String)] = []
         var momentStart = 0
         for moment in moments {
             if let clip = moment.spokenClip {
                 for line in spoken[clip.location] ?? [] {
                     let start = momentStart + clip.delay + Frames.count(seconds: line.start)
                     let middle = momentStart + clip.delay + Frames.count(seconds: (line.start + line.end) / 2)
-                    lines.append((start, min(middle, momentStart + moment.frameCount - 1), line.text))
+                    let last = momentStart + moment.frameCount
+                    let end = momentStart + clip.delay + Int((line.end * Double(Frames.perSecond)).rounded(.up))
+                    lines.append((start, min(middle, last - 1), min(max(end, middle + 1), last), line.text))
                 }
             }
             momentStart += moment.frameCount
         }
 
         var entries: [TranscriptEntry] = []
+        var uses: [Int: Int] = [:]
         var timeline = 0
         for segment in segments {
             let range = segment.sourceStart..<segment.sourceStart + segment.frameCount
             // A line across a split belongs to the side with most of it, so it's never listed twice.
             for line in lines where range.contains(line.middle) {
+                let use = uses[line.start, default: 0]
+                uses[line.start] = use + 1
                 entries.append(TranscriptEntry(
-                    id: .init(segment: segment.id, sourceFrame: line.start),
+                    id: .init(sourceFrame: line.start, use: use),
                     timelineFrame: timeline + max(0, line.start - segment.sourceStart),
-                    text: line.text, isHidden: segment.settings.isHidden))
+                    text: line.text, isHidden: segment.settings.isHidden,
+                    isMuted: segment.settings.audio == .muted, segmentID: segment.id,
+                    sourceRange: max(line.start, range.lowerBound)..<min(line.end, range.upperBound)))
             }
             timeline += segment.frameCount
         }

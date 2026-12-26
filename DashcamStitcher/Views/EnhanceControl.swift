@@ -15,6 +15,21 @@ struct EnhanceControl: View {
     }
 }
 
+/// One click to clean up noise. Only shown on devices that can.
+struct SuperEnhanceControl: View {
+    let isCompact: Bool
+    @Environment(EditorModel.self) private var editor
+
+    var body: some View {
+        let toggle = Toggle("Super Enhance", systemImage: "sparkles", isOn: Binding(
+            get: { editor.project.noiseReduction.isOn }, set: { _ in editor.toggleSuperEnhance() }))
+        Group {
+            if isCompact { toggle.labelStyle(.iconOnly) } else { toggle.labelStyle(.titleAndIcon) }
+        }
+        .help("Super Enhance: clean up grain and noise, throughout the video (\(Shortcut.superEnhance.symbols)). Slower to play and export.")
+    }
+}
+
 /// One click to undo the bend of a wide lens.
 struct StraightenControl: View {
     let isCompact: Bool
@@ -59,7 +74,7 @@ private struct StrengthControl: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: isCompact ? 50 : 70)
+                .frame(width: isCompact ? 40 : 70)
                 .padding(.trailing, 8)
                 .help(strengthHelp)
             }

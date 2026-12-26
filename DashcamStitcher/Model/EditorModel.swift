@@ -28,11 +28,34 @@ final class EditorModel {
     /// Whether the transcript's search field is in use. Plain keys must not be shortcuts then either.
     var isSearching = false
 
+    var isTyping: Bool { editingTextID != nil || isSearching }
+
     let player = AVPlayer()
     let thumbnails: ThumbnailLoader
     let transcript: TranscriptModel
     let action: ActionModel
-    @ObservationIgnored var undoManager: UndoManager?
+    @ObservationIgnored var undoManager: UndoManager? {
+        didSet { if undoManager !== oldValue { watchUndo() } }
+    }
+    @ObservationIgnored private var undoObservers: [any NSObjectProtocol] = []
+
+    // What the menus and buttons need to know. These are kept, rather than worked out from the playhead when asked,
+    // because anything that reads the playhead is drawn again on every frame, which made the menus flicker.
+    private(set) var canSplit = false
+    private(set) var canMerge = false
+    /// Whether anything rough or wet was found.
+    private(set) var hasAction = false
+    /// Such as "Undo Split". Nil when there's nothing to undo.
+    private(set) var undoTitle: String?
+    private(set) var redoTitle: String?
+
+    /// How far the timeline is zoomed in, from 0 to 1.
+    var zoom = 0.0
+    var isAddingFootage = false
+    var isConfirmingStartOver = false
+    /// Set to open the file picker on the import screen.
+    var wantsFilePicker = false
+    @ObservationIgnored private var isScrubbing = false
 
     private let store: ClipStore
     private let colorMeter: ColorMeter
@@ -55,6 +78,7 @@ final class EditorModel {
         transcript = TranscriptModel(store: store)
         action = ActionModel(store: store)
         colorMeter = ColorMeter(store: store)
+        action.onFound = { [weak self] in self?.refreshHasAction() }
         player.actionAtItemEnd = .pause
         player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.playerMoved(to: time) }
@@ -128,7 +152,7 @@ final class EditorModel {
         }
         let wasEmpty = project.isEmpty
         edit("Add Footage") { $0.add(result.moments, roots: [root]) }
-        if wasEmpty { undoManager?.removeAllActions() }
+        if wasEmpty { forgetUndo() }
         if result.unreadable > 0 {
             show("\(result.unreadable) damaged \(result.unreadable == 1 ? "clip was" : "clips were") left out.")
         }
@@ -137,7 +161,7 @@ final class EditorModel {
     func startOver() {
         apply(Project())
         missingRoots = []
-        undoManager?.removeAllActions()
+        forgetUndo()
         save?.cancel()
         try? FileManager.default.removeItem(at: Self.file)
         transcript.clear()
@@ -177,6 +201,57 @@ final class EditorModel {
         scheduleSave()
     }
 
+    /// Undoes the last change. What's being typed counts as one.
+    func undo() {
+        finishEditingText()
+        undoManager?.undo()
+    }
+
+    func redo() {
+        finishEditingText()
+        undoManager?.redo()
+    }
+
+    private func watchUndo() {
+        undoObservers.forEach(NotificationCenter.default.removeObserver)
+        undoObservers = []
+        refreshUndo()
+        guard let undoManager else { return }
+        undoObservers = [
+            Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange,
+        ].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: undoManager, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshUndo() }
+            }
+        }
+    }
+
+    private func refreshUndo() {
+        let undo = undoManager.flatMap { $0.canUndo ? $0.undoMenuItemTitle : nil }
+        let redo = undoManager.flatMap { $0.canRedo ? $0.redoMenuItemTitle : nil }
+        if undo != undoTitle { undoTitle = undo }
+        if redo != redoTitle { redoTitle = redo }
+    }
+
+    private func forgetUndo() {
+        undoManager?.removeAllActions()
+        refreshUndo()
+    }
+
+    private func refreshCanEdit() {
+        // The playhead passes over cuts while it moves, and turning Split off for a single frame would be a flash.
+        let isMoving = isPlaying || isScrubbing
+        let split = isMoving ? (currentSegment?.frameCount ?? 0) > 1 : project.canSplit(at: playhead)
+        let merge = project.canMerge(near: playhead)
+        if split != canSplit { canSplit = split }
+        if merge != canMerge { canMerge = merge }
+    }
+
+    private func refreshHasAction() {
+        let found = !actionTrack.moments.isEmpty
+        if found != hasAction { hasAction = found }
+    }
+
     private func registerUndo(_ name: String) {
         let previous = project
         let previousPlayhead = playhead
@@ -189,6 +264,8 @@ final class EditorModel {
             }
         }
         undoManager?.setActionName(name)
+        // The notice that this is done can wait until the next event. While undoing, it comes straight after.
+        if undoManager?.isUndoing != true, undoManager?.isRedoing != true { refreshUndo() }
     }
 
     private func apply(_ changed: Project) {
@@ -197,17 +274,15 @@ final class EditorModel {
         draft = nil
         draftPlan = nil
         setPlayhead(playhead)
+        refreshCanEdit()
+        refreshHasAction()
         if currentSegment?.settings.annotations.contains(where: { $0.id == editingTextID }) != true { editingTextID = nil }
         refreshPlayer()
     }
 
-    var canSplit: Bool { project.canSplit(at: playhead) }
-
     func split() {
         edit("Split") { $0.split(at: playhead) }
     }
-
-    var canMerge: Bool { project.canMerge(near: playhead) }
 
     func merge() {
         edit("Merge") { $0.merge(near: playhead) }
@@ -232,6 +307,38 @@ final class EditorModel {
     func updateSettings(_ name: String, _ change: (inout SegmentSettings) -> Void) {
         guard let id = currentSegmentID else { return }
         edit(name) { $0.update(id, change) }
+    }
+
+    func setLayout(_ choice: LayoutChoice) {
+        updateSettings("Change Layout") {
+            $0.fullscreen = choice.fullscreen
+            $0.showsMini = choice.mini != nil
+            if let mini = choice.mini { $0.miniCamera = mini }
+        }
+    }
+
+    func setSound(_ choice: AudioChoice) {
+        updateSettings("Change Sound") { $0.audio = choice }
+    }
+
+    func toggleHidden() {
+        updateSettings(currentSegment?.settings.isHidden == true ? "Show" : "Hide") { $0.isHidden.toggle() }
+    }
+
+    func toggleSound() {
+        guard let segment = currentSegment else { return }
+        edit(segment.settings.audio == .muted ? "Unmute" : "Mute") { $0.toggleSound(of: segment.id) }
+    }
+
+    /// Mutes one spoken line, or brings its sound back.
+    func toggleSound(of line: TranscriptEntry) {
+        edit(line.isMuted ? "Unmute Line" : "Mute Line") { $0.toggleSound(of: line) }
+    }
+
+    func toggleSoundOfCurrentLine() {
+        let line = project.transcript(from: transcript.spoken).last { $0.timelineFrame <= playhead }
+        guard let line, line.contains(playhead) else { return show("Nothing is being said here.") }
+        toggleSound(of: line)
     }
 
     /// Whether any later segment differs from this one in a way that applying would change.
@@ -290,6 +397,13 @@ final class EditorModel {
     /// Call `keepDraft` when the slider is let go.
     func dragEnhancement(to strength: Double) {
         preview { $0.enhancement.strength = strength }
+    }
+
+    /// Whether this device can compare frames to clean up noise.
+    let canSuperEnhance = NoiseReducer.isAvailable
+
+    func toggleSuperEnhance() {
+        edit(project.noiseReduction.isOn ? "Turn Off Super Enhance" : "Super Enhance") { $0.noiseReduction.isOn.toggle() }
     }
 
     // MARK: Lens
@@ -376,6 +490,7 @@ final class EditorModel {
         finishEditingText()
         if plan.outputFrame(timelineFrame: playhead) >= plan.frameCount - 1 { setPlayhead(0) }
         isPlaying = true
+        refreshCanEdit()
         seek()
         player.play()
     }
@@ -384,6 +499,7 @@ final class EditorModel {
         guard isPlaying else { return }
         isPlaying = false
         player.pause()
+        refreshCanEdit()
         seek()
     }
 
@@ -392,6 +508,25 @@ final class EditorModel {
         setPlayhead(frame)
         seek()
     }
+
+    /// Moves with the pointer. Call `finishScrubbing` when it's let go.
+    func scrub(to frame: Int) {
+        isScrubbing = true
+        move(to: frame)
+    }
+
+    func finishScrubbing() {
+        isScrubbing = false
+        refreshCanEdit()
+    }
+
+    /// Goes to where the pointer is and stays there, so a menu's commands apply to that place.
+    func stop(at frame: Int) {
+        pause()
+        move(to: frame)
+    }
+
+    func zoom(by change: Double) { zoom = min(max(zoom + change, 0), 1) }
 
     func step(by frames: Int) {
         pause()
@@ -416,9 +551,12 @@ final class EditorModel {
 
     private func setPlayhead(_ frame: Int) {
         let clamped = min(max(frame, 0), project.frameCount)
-        if clamped != playhead { playhead = clamped }
+        let hasMoved = clamped != playhead
+        if hasMoved { playhead = clamped }
         let id = project.segmentIndex(at: clamped).map { project.segments[$0].id }
-        if id != currentSegmentID { currentSegmentID = id }
+        let isElsewhere = id != currentSegmentID
+        if isElsewhere { currentSegmentID = id }
+        if isElsewhere || (hasMoved && !isPlaying && !isScrubbing) { refreshCanEdit() }
     }
 
     private func playerMoved(to time: CMTime) {
@@ -430,7 +568,10 @@ final class EditorModel {
         guard isPlaying else { return }
         isPlaying = false
         setPlayhead(project.frameCount)
+        refreshCanEdit()
     }
+
+    var canExport: Bool { rendering != nil && plan.frameCount > 0 && !isMeasuringColor }
 
     /// Shows the frame at the playhead. While one seek runs, later ones collapse into a single follow-up.
     private func seek() {
@@ -521,6 +662,7 @@ final class EditorModel {
     private func unloadPlayer() {
         rebuild?.cancel()
         isPlaying = false
+        refreshCanEdit()
         isSeeking = false
         player.replaceCurrentItem(with: nil)
         rendering = nil

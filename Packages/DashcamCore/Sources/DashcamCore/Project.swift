@@ -182,11 +182,12 @@ public struct Project: Codable, Hashable, Sendable {
     public var stampRemoval = StampRemoval()
     public var enhancement = Enhancement()
     public var straightening = Straightening()
+    public var noiseReduction = NoiseReduction()
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case roots, moments, segments, enhancement, straightening
+        case roots, moments, segments, enhancement, straightening, noiseReduction
         /// Named before cropping was an option.
         case stampRemoval = "stampBlur"
     }
@@ -359,6 +360,66 @@ public struct Project: Codable, Hashable, Sendable {
             merged.settings.annotations.append(annotation)
         }
         segments.replaceSubrange(first...first + 1, with: [merged])
+    }
+
+    // MARK: Sound
+
+    /// The sound a segment starts with: its first camera's, like newly added footage.
+    private func usualSound(of segment: Segment) -> AudioChoice {
+        var start = 0
+        var cameras: Set<Camera> = []
+        for moment in moments {
+            let end = start + moment.frameCount
+            if start < segment.sourceStart + segment.frameCount, end > segment.sourceStart { cameras.formUnion(moment.clips.keys) }
+            start = end
+        }
+        return .camera(cameras.min() ?? segment.settings.fullscreen)
+    }
+
+    /// Mutes a segment, or gives it back its usual sound.
+    public mutating func toggleSound(of id: UUID) {
+        guard let index = segments.firstIndex(where: { $0.id == id }) else { return }
+        segments[index].settings.audio = segments[index].settings.audio == .muted ? usualSound(of: segments[index]) : .muted
+    }
+
+    /// Mutes one spoken line by cutting it out into its own segment. Doing it again brings the sound back, and joins
+    /// the pieces up again where nothing else about them differs.
+    public mutating func toggleSound(of line: TranscriptEntry) {
+        guard let id = isolate(line.sourceRange, in: line.segmentID),
+              let index = segments.firstIndex(where: { $0.id == id }) else { return }
+        guard segments[index].settings.audio == .muted else { segments[index].settings.audio = .muted; return }
+        segments[index].settings.audio = usualSound(of: segments[index])
+
+        // The first neighbour to join decides the sound. After that, the other one's has to match too.
+        var place = index
+        var hasJoined = false
+        for first in [index - 1, index] {
+            let first = hasJoined ? place : first
+            guard isSplit(after: first) else { continue }
+            let other = first == place ? first + 1 : first
+            var settings = segments[place].settings
+            if !hasJoined { settings.audio = segments[other].settings.audio }
+            guard segments[other].settings.audio != .muted, settings == segments[other].settings else { continue }
+            segments[first].frameCount += segments[first + 1].frameCount
+            segments[first].settings = settings
+            segments.remove(at: first + 1)
+            (place, hasJoined) = (first, true)
+        }
+    }
+
+    /// Splits around a stretch of a segment's footage, and gives the ID of the part that holds it.
+    private mutating func isolate(_ footage: Range<Int>, in id: UUID) -> UUID? {
+        guard let index = segments.firstIndex(where: { $0.id == id }) else { return nil }
+        let segment = segments[index]
+        // Slivers too short to notice would only clutter the timeline.
+        let shortest = Frames.perSecond / 5
+        var low = footage.lowerBound - segment.sourceStart, high = footage.upperBound - segment.sourceStart
+        if low < shortest { low = 0 }
+        if high > segment.frameCount - shortest { high = segment.frameCount }
+        guard low < high else { return nil }
+        let start = start(ofSegmentAt: index)
+        split(at: start + high)
+        return split(at: start + low) ?? id
     }
 
     /// Repeats a segment's footage right after it. The copy's settings are independent from then on.
